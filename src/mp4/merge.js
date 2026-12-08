@@ -245,18 +245,12 @@ export class FragmentMerger {
   constructor(inits, write, { maxQueueBytes = 32 * 1024 * 1024 } = {}) {
     this.write = write;
     this.maxQueueBytes = maxQueueBytes;
-    this.inputs = inits.map((u8) => parseInit(u8));
-    let id = 0;
-    // Video first, then audio, then the rest: stable, predictable track order.
-    const rank = (h) => ({ vide: 0, soun: 1 })[h] ?? 2;
-    this.tracks = this.inputs.flatMap((inp, i) => inp.tracks.map((t) => Object.assign(t, { input: i })))
-      .sort((a, b) => rank(a.handler) - rank(b.handler) || a.input - b.input);
-    for (const t of this.tracks) { t.outId = ++id; t.end = 0; t.offset = null; }
-    for (const inp of this.inputs) inp.bySrc = new Map(inp.tracks.map((t) => [t.srcId, t]));
-
-    this.queues = this.inputs.map(() => []);
-    this.queueBytes = this.inputs.map(() => 0);
-    this.ended = this.inputs.map(() => false);
+    // An init may be unknown upfront (TS: produced by the remuxer with the first segment): null + setInit().
+    this.inputs = inits.map(() => null);
+    inits.forEach((u8, i) => u8 && this.setInit(i, u8));
+    this.queues = inits.map(() => []);
+    this.queueBytes = inits.map(() => 0);
+    this.ended = inits.map(() => false);
     this.waiters = [];
     this.lock = Promise.resolve();
     this.pos = 0;
@@ -267,7 +261,22 @@ export class FragmentMerger {
     this.started = false;
   }
 
+  setInit(i, u8) {
+    if (this.started) throw new Error('setInit dopo l\'inizio dello stream');
+    const inp = parseInit(u8);
+    inp.bySrc = new Map(inp.tracks.map((t) => [t.srcId, t]));
+    for (const t of inp.tracks) t.input = i;
+    this.inputs[i] = inp;
+  }
+
+  hasInit(i) { return !!this.inputs[i]; }
+
   async #emitInit() {
+    // Video first, then audio, then the rest: stable, predictable track order.
+    const rank = (h) => ({ vide: 0, soun: 1 })[h] ?? 2;
+    this.tracks = this.inputs.filter(Boolean).flatMap((inp) => inp.tracks)
+      .sort((a, b) => rank(a.handler) - rank(b.handler) || a.input - b.input);
+    this.tracks.forEach((t, k) => { t.outId = k + 1; t.end = 0; t.offset = null; });
     const { init, patch } = buildInit(this.tracks);
     this.patch = patch;
     await this.#out(init);
@@ -278,16 +287,18 @@ export class FragmentMerger {
   /** Queue one downloaded segment of input `i` (segments of the same input must arrive in order). */
   async push(i, u8, fileOffset = 0) {
     if (this.error) throw this.error;
+    if (!this.inputs[i]) throw new Error(`Input ${i} senza init segment`);
     const ctx = { tracksBySrcId: this.inputs[i].bySrc, fileOffset };
+    const frags = [];
     for (const f of splitFragments(u8, fileOffset)) {
       ctx.moofPos = f.moof.offset;
       const trafs = allChildren(f.moof, 'traf').map((tb) => parseTraf(tb, ctx));
       if (!trafs.length) continue;
       const start = Math.min(...trafs.map((t) => t.decodeTime / t.track.timescale));
-      const size = f.moof.size + f.mdat.size;
-      this.queues[i].push({ ...f, trafs, start, size });
-      this.queueBytes[i] += size;
+      frags.push({ ...f, trafs, start, size: f.moof.size + f.mdat.size });
     }
+    frags.sort((a, b) => a.start - b.start); // stable: same-time fragments keep source order
+    for (const f of frags) { this.queues[i].push(f); this.queueBytes[i] += f.size; }
     await this.#schedule();
     // Backpressure: don't let one input run far ahead while another is lagging.
     while (!this.error && this.queueBytes[i] > this.maxQueueBytes && !this.#ready()) {
@@ -313,8 +324,9 @@ export class FragmentMerger {
     while (this.#ready() && this.queues.some((q) => q.length)) {
       if (!this.started) { this.started = true; await this.#emitInit(); }
       if (this.t0 === null) {
-        // First moment every input has data (or ended): common time origin.
-        this.t0 = Math.min(...this.queues.filter((q) => q.length).map((q) => q[0].start));
+        // First moment every input has data (or ended): common time origin. Use every queued
+        // fragment, not just queue heads: one segment can hold several (e.g. audio moof before video).
+        this.t0 = Math.min(...this.queues.flat().map((f) => f.start));
       }
       let best = -1;
       this.queues.forEach((q, i) => { if (q.length && (best < 0 || q[0].start < this.queues[best][0].start)) best = i; });

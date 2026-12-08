@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+### Added
+- HLS TS → MP4: segments remuxed to fragmented MP4 with mux.js (Apache-2.0) and merged like fMP4. Every HLS download is now a single `.mp4`.
+- HLS TS with a separate audio rendition (TS or packed AAC).
+- PMT probe: TS with HEVC, AC-3/E-AC-3, MP3, MPEG-2 is refused with a readable error instead of silently losing a track.
+- `npm run vendor`: esbuild bundles only mux.js's transmuxer into `src/vendor/mux.js` (no build step needed to load the extension). `THIRD_PARTY_LICENSES.md`.
+- TS tests (B-frames, demuxed, AES-128, codec refusal); E2E covers TS + AES-128 and TS demuxed.
+### Fixed
+- A/V offset when a segment holds several fragments (mux.js writes the audio `moof` before the video one): the common time origin is now the earliest of all queued fragments, not only queue heads. Tests now compare the output's video–audio offset with the source's (±2 ms).
+
 ## [0.3.0] - 2026-12-08
 ### Added
 - Streaming fMP4 merger (pure JS, no deps): video + separate audio rendition → one fragmented MP4. Single `moov` with remapped tracks (video=1, audio=2) and `mvex`/`trex`, `moof`/`mdat` interleaved by decode time, `tfdt` rebased to a common origin, `trun` data offsets recomputed (also from absolute `base_data_offset`), `edts` rescaled, `mfra` seek index, durations patched in place.

@@ -1,5 +1,6 @@
 import { parsePlaylist, ivFor, pickAudio, assertSingleMap } from './m3u8.js';
 import { FragmentMerger } from './mp4/merge.js';
+import { TsRemuxer } from './ts.js';
 import { runPool, HttpError } from './fetch-pool.js';
 import { OpfsFile, removeJobFile, sweepJobFiles } from './opfs.js';
 
@@ -92,9 +93,6 @@ async function runJob(jobId, url, variantUri) {
     await swept;
     const inputs = await resolveInputs(url, variantUri, signal);
     inputs.forEach(validate);
-    const fmp4 = inputs.every((pl) => pl.map);
-    if (!fmp4 && inputs.length > 1) throw new Error('HLS TS con audio separato: supporto in arrivo (M3).');
-
     out = new OpfsFile(jobId);
     await out.open();
 
@@ -102,16 +100,18 @@ async function runJob(jobId, url, variantUri) {
     const done = inputs.map(() => 0), bytes = inputs.map(() => 0);
     const progress = () => toPopup({ type: 'progress', jobId, done: done.reduce((a, b) => a + b), total, bytes: bytes.reduce((a, b) => a + b) });
 
-    let sinkFor;
-    if (fmp4) {
-      // fMP4 (one or more inputs) -> merged fragmented MP4: remapped tracks, rebased tfdt, mfra.
-      const inits = await Promise.all(inputs.map((pl) => fetchOne(pl.map.uri, signal, pl.map.range)));
-      merger = new FragmentMerger(inits, (u8) => out.write(u8));
-      sinkFor = (i, pl) => (data, idx) => merger.push(i, data, pl.segments[idx].range?.offset ?? 0);
-    } else {
-      // Single TS input -> concatenated .ts (remux to MP4 in M3).
-      sinkFor = () => (data) => out.write(data);
-    }
+    // fMP4 inputs: init from EXT-X-MAP. TS inputs: init produced by mux.js with the first segment.
+    const inits = await Promise.all(inputs.map((pl) => (pl.map ? fetchOne(pl.map.uri, signal, pl.map.range) : null)));
+    merger = new FragmentMerger(inits, (u8) => out.write(u8));
+    const sinkFor = (i, pl) => {
+      if (pl.map) return (data, idx) => merger.push(i, data, pl.segments[idx].range?.offset ?? 0);
+      const remux = new TsRemuxer();
+      return async (data, idx) => {
+        const frag = remux.push(data, idx === 0);
+        if (!merger.hasInit(i) && remux.init) merger.setInit(i, remux.init);
+        if (frag.length) await merger.push(i, frag);
+      };
+    };
 
     const t0 = performance.now();
     const stats = await Promise.all(inputs.map((pl, i) => runPool({
@@ -123,22 +123,20 @@ async function runJob(jobId, url, variantUri) {
       fetchItem: (idx) => fetchSegment(pl.segments[idx], signal),
       sink: sinkFor(i, pl),
       onProgress: (n, _t, b) => { done[i] = n; bytes[i] = b; progress(); },
-    }).then(async (st) => { await merger?.end(i); return st; })));
+    }).then(async (st) => { await merger.end(i); return st; })));
 
-    if (merger) {
-      const { patches } = await merger.finish();
-      for (const p of patches) await out.pwrite(p.bytes, p.at);
-    }
+    const { patches } = await merger.finish();
+    for (const p of patches) await out.pwrite(p.bytes, p.at);
     await out.close();
     const seconds = (performance.now() - t0) / 1000;
     const mb = out.size / 1048576;
     log(jobId, `${mb.toFixed(1)} MB in ${seconds.toFixed(1)} s · ${(mb / seconds).toFixed(2)} MB/s · concorrenza max ${stats.map((s) => s.maxConcurrency).join('+')}`);
 
-    // OPFS Files have no MIME type (Chrome would rename .ts to .txt); slice() sets it and stays disk-backed.
+    // OPFS Files have no MIME type; slice() sets it and stays disk-backed.
     const file = await out.file();
-    const blobUrl = URL.createObjectURL(file.slice(0, file.size, fmp4 ? 'video/mp4' : 'video/mp2t'));
+    const blobUrl = URL.createObjectURL(file.slice(0, file.size, 'video/mp4'));
     blobUrls.set(jobId, blobUrl);
-    emit({ type: 'job-done', jobId, blobUrl, ext: fmp4 ? 'mp4' : 'ts' });
+    emit({ type: 'job-done', jobId, blobUrl, ext: 'mp4' });
     toPopup({ type: 'done', jobId });
   } catch (e) {
     const error = ac.userCancelled ? 'Annullato' : String(e.message || e);

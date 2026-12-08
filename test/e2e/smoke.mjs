@@ -3,11 +3,11 @@
 import { launch } from './cdp.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp } from 'node:fs/promises';
-import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { makeFixtures } from './fixtures.mjs';
+import { check } from '../helpers.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const FIX = join(ROOT, 'test/fixtures/out');
@@ -76,23 +76,10 @@ async function download(fixture) {
   return { file: dl.filename, ms: Date.now() - t0 };
 }
 
-const probe = (file) => ({
-  ...JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_name,start_time', '-of', 'json', file])),
-  decodeErrors: spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'null', '-']).stderr.toString().trim(),
-});
-
-for (const [fixture, ext_] of [['ts-aes', '.ts'], ['fmp4-byterange', '.mp4'], ['fmp4-demuxed', '.mp4']]) {
+for (const fixture of ['ts-aes', 'ts-demuxed', 'fmp4-byterange', 'fmp4-demuxed']) {
   const { file, ms } = await download(fixture);
-  assert.equal(extname(file), ext_);
-  const p = probe(file);
-  const codecs = p.streams.map((s) => s.codec_name).sort();
-  assert.deepEqual(codecs, ['aac', 'h264'], `${fixture}: codec`);
-  const dur = +p.format.duration;
-  assert.ok(Math.abs(dur - SECONDS) <= 0.1, `${fixture}: durata ${dur}`);
-  assert.equal(p.decodeErrors, '', `${fixture}: errori di decodifica`);
-  const starts = p.streams.map((s) => +s.start_time);
-  assert.ok(Math.max(...starts) - Math.min(...starts) < 0.05, `${fixture}: A/V start ${starts}`);
-  console.log(`ok ${fixture}: ${codecs.join('+')} ${dur.toFixed(2)}s in ${ms} ms`);
+  assert.equal(extname(file), '.mp4', `${fixture}: estensione`);
+  check(`${fixture} (${ms} ms)`, file, SECONDS, undefined, { source: join(FIX, fixture, 'index.m3u8') });
 }
 
 // OPFS must be empty once downloads completed and were released.

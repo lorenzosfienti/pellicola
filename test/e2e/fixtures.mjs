@@ -35,6 +35,18 @@ export function makeFixtures(root, seconds = 20) {
     return ['-map', '0:v', '-an', '-movflags', 'frag_keyframe+empty_moov', 'video.mp4'];
   });
 
+  // TS muxed with B-frames (composition offsets), plain.
+  ff('ts-bframes', () => ['-preset', 'veryfast', '-bf', '3', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', 'index.m3u8']);
+
+  // TS demuxed: master (index.m3u8) + video-only TS + audio-only TS rendition.
+  ff('ts-demuxed', () => ['-map', '0:v', '-map', '1:a', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
+    '-hls_segment_filename', 'stream_%v/seg%d.ts', '-master_pl_name', 'index.m3u8',
+    '-var_stream_map', 'v:0,agroup:aud a:0,agroup:aud,default:yes', 'stream_%v/media.m3u8']);
+
+  // Unsupported codecs in TS: must be refused, not silently dropped.
+  ff('ts-hevc', () => ['-c:v', 'libx265', '-x265-params', 'log-level=error', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', 'index.m3u8']);
+  ff('ts-ac3', () => ['-c:a', 'ac3', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', 'index.m3u8']);
+
   // fMP4, single file + EXT-X-BYTERANGE.
   ff('fmp4-byterange', () => ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
     '-hls_segment_type', 'fmp4', '-hls_flags', 'single_file', 'index.m3u8']);

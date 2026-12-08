@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pellicola — Video Downloader",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Detects downloadable video/audio (MP4, HLS) on the current page and saves it.",
   "minimum_chrome_version": "116",
   "permissions": [
