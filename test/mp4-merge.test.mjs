@@ -18,12 +18,15 @@ const OUT = join(FIX, 'merged');
 mkdirSync(OUT, { recursive: true });
 makeFixtures(FIX, SECONDS);
 
-/** Split a fragmented .mp4 file into init + one segment per moof/mdat pair (absolute offsets kept). */
+/** A fragmented .mp4 file as an input: one segment per moof/mdat pair, absolute offsets kept. */
 function readFragFile(path) {
   const u8 = new Uint8Array(readFileSync(path));
   const firstMoof = [...boxes(u8)].find((b) => b.type === 'moof').offset;
-  const segments = splitFragments(u8).map(({ moof, mdat }) => ({ data: u8.subarray(moof.offset, mdat.offset + mdat.size), offset: moof.offset }));
-  return { init: u8.subarray(0, firstMoof), segments };
+  const map = { uri: path, data: u8.subarray(0, firstMoof) };
+  const segments = splitFragments(u8).map(({ moof, mdat }) => ({
+    map, range: { offset: moof.offset, length: mdat.offset + mdat.size - moof.offset }, data: u8.subarray(moof.offset, mdat.offset + mdat.size),
+  }));
+  return { segments };
 }
 
 const merge = mergeToFile;
@@ -74,7 +77,7 @@ const check = (name, file, codecs, source) => check_(name, file, SECONDS, codecs
 
 // 4. DRM sample entry in init => refused.
 {
-  const [{ init }] = localInputs(join(FIX, 'fmp4-byterange/index.m3u8'));
+  const init = localInputs(join(FIX, 'fmp4-byterange/index.m3u8'))[0].segments[0].map.data;
   const drm = init.slice();
   const i = Buffer.from(drm).indexOf('avc1');
   drm.set(new TextEncoder().encode('encv'), i);

@@ -1,9 +1,10 @@
 // Shared helpers for media tests: local HLS reading, merging to a file, ffprobe checks.
-import { FragmentMerger } from '../src/mp4/merge.js';
-import { TsRemuxer } from '../src/ts.js';
+import { FragmentMerger, loadInits, segmentSink } from '../src/pipeline.js';
 import { parsePlaylist, pickAudio } from '../src/m3u8.js';
+import { parseMpd, dashInputs } from '../src/mpd.js';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, openSync, writeSync, closeSync } from 'node:fs';
+import { readFileSync, openSync, writeSync, closeSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
@@ -12,42 +13,40 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const loadLocal = (path) => parsePlaylist(readFileSync(path, 'utf8'), pathToFileURL(path).href);
 
+/** Bytes of a local file:// URI, optionally a byte range. */
+export function readUri(uri, range) {
+  const buf = readFileSync(fileURLToPath(uri));
+  return new Uint8Array(range ? buf.subarray(range.offset, range.offset + range.length) : buf);
+}
+
+/** Load every segment's bytes (seg.data) and init bytes (map.data) of a parsed media playlist. */
+export function withData(pl) {
+  for (const s of pl.segments) {
+    s.data = readUri(s.uri, s.range);
+    if (s.map) s.map.data ??= readUri(s.map.uri, s.map.range);
+  }
+  return pl;
+}
+
 /** Media playlists for a local master (variant 0 + its DEFAULT audio rendition) or a media playlist. */
 export function localInputs(path) {
   const pl = loadLocal(path);
-  if (pl.type !== 'master') return [readHls(pl)];
+  if (pl.type !== 'master') return [withData(pl)];
   const v = pl.variants[0];
   const a = pickAudio(pl.renditions, v.audioGroup);
-  return [v.uri, ...(a ? [a.uri] : [])].map((u) => readHls(loadLocal(fileURLToPath(u))));
+  return [v.uri, ...(a ? [a.uri] : [])].map((u) => withData(loadLocal(fileURLToPath(u))));
 }
 
-/** Init (fMP4 only) + segments with their file offsets. */
-export function readHls(pl) {
-  const read = (uri, range) => {
-    const buf = readFileSync(fileURLToPath(uri));
-    return new Uint8Array(range ? buf.subarray(range.offset, range.offset + range.length) : buf);
-  };
-  return {
-    init: pl.map ? read(pl.map.uri, pl.map.range) : null,
-    segments: pl.segments.map((s) => ({ data: read(s.uri, s.range), offset: s.range?.offset ?? 0 })),
-  };
-}
-
-/** Merge inputs (fMP4 or TS) into `file`, pushing concurrently with random jitter. Mirrors offscreen.js. */
+/** Merge inputs (segments with .data) into `file` through the real pipeline, pushing concurrently with jitter. */
 export async function mergeToFile(inputs, file, opts) {
   const fd = openSync(file, 'w');
   let pos = 0;
-  const merger = new FragmentMerger(inputs.map((x) => x.init), async (u8) => { writeSync(fd, u8, 0, u8.length, pos); pos += u8.length; }, opts);
+  const inits = await loadInits(inputs, async (m) => m.data);
+  const merger = new FragmentMerger(inits, async (u8) => { writeSync(fd, u8, 0, u8.length, pos); pos += u8.length; }, opts);
   try {
     await Promise.all(inputs.map(async (inp, i) => {
-      const remux = inp.init ? null : new TsRemuxer();
-      for (const [k, s] of inp.segments.entries()) {
-        await wait(Math.random() * 3);
-        if (!remux) { await merger.push(i, s.data, s.offset); continue; }
-        const frag = remux.push(s.data, k === 0);
-        if (!merger.hasInit(i) && remux.init) merger.setInit(i, remux.init);
-        if (frag.length) await merger.push(i, frag);
-      }
+      const sink = segmentSink(merger, i, inp);
+      for (const [k, s] of inp.segments.entries()) { await wait(Math.random() * 3); await sink(s.data, k); }
       await merger.end(i);
     }));
     const { patches, durationSec } = await merger.finish();
@@ -80,7 +79,7 @@ export function avDelta(path) {
  * ffprobe can read) is given, the output's video-audio start offset must match the source's
  * within 2 ms; otherwise starts must be within 50 ms of each other.
  */
-export function check(name, file, seconds, codecs = ['aac', 'h264'], { source } = {}) {
+export function check(name, file, seconds, codecs = ['aac', 'h264'], { source, delta } = {}) {
   const p = probe(file);
   const got = p.streams.map((s) => s.codec_name).sort();
   assert.deepEqual(got, codecs, `${name}: codec`);
@@ -89,12 +88,35 @@ export function check(name, file, seconds, codecs = ['aac', 'h264'], { source } 
   assert.equal(p.decodeErrors, '', `${name}: errori di decodifica`);
   const starts = p.streams.map((s) => +s.start_time);
   let sync = '';
-  if (source) {
-    const want = avDelta(source), got_ = avDelta(file);
+  if (source || delta != null) {
+    const want = delta ?? avDelta(source), got_ = avDelta(file);
     assert.ok(Math.abs(want - got_) <= 0.002, `${name}: A/V sync ${got_.toFixed(4)} vs sorgente ${want.toFixed(4)}`);
     sync = ` sync=${(got_ * 1000).toFixed(1)}ms (sorgente ${(want * 1000).toFixed(1)}ms)`;
   } else {
     assert.ok(Math.max(...starts) - Math.min(...starts) < 0.05, `${name}: start_time disallineati ${starts}`);
   }
   console.log(`ok ${name}: ${got.join('+')} ${dur.toFixed(3)}s${sync}`);
+}
+
+/**
+ * Ground-truth A/V offset of raw inputs [video, audio]: each track's init + segments of its first
+ * domain concatenated (a valid fragmented MP4), start_time measured by ffprobe.
+ */
+export function rawDelta(inputs, dir) {
+  const start = (pl, name) => {
+    const d0 = pl.segments[0].domain ?? 0;
+    const segs = pl.segments.filter((s) => (s.domain ?? 0) === d0);
+    const path = join(dir, `raw-${name}.mp4`);
+    writeFileSync(path, Buffer.concat([segs[0].map.data, ...segs.map((s) => s.data)]));
+    return +JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=start_time', '-of', 'json', path])).streams[0].start_time;
+  };
+  return start(inputs[0], 'v') - start(inputs[1], 'a');
+}
+
+/** DASH inputs for a local MPD, with segment/init bytes loaded (same resolver as the extension). */
+export async function dashLocalInputs(path, videoId = null) {
+  const model = parseMpd(readFileSync(path, 'utf8'), pathToFileURL(path).href);
+  const inputs = await dashInputs(model, videoId, async (uri, range) => readUri(uri, range));
+  for (const pl of inputs) for (const s of pl.segments) { s.data = readUri(s.uri, s.range); s.map.data ??= readUri(s.map.uri, s.map.range); }
+  return inputs;
 }

@@ -71,19 +71,31 @@ export class TsRemuxer {
   constructor() {
     this.init = null;
     this.chunks = [];
+    this.formatChanged = false;
     this.tx = new Transmuxer({ remux: true, keepOriginalTimestamps: true });
     this.tx.on('data', (seg) => {
-      this.init ??= seg.initSegment;
+      if (!this.init) this.init = seg.initSegment;
+      else if (!sameBytes(this.init, seg.initSegment)) this.formatChanged = true;
       this.chunks.push(seg.data);
     });
   }
 
-  push(u8, first = false) {
-    if (first) assertSupported(u8);
+  /** @param {{ first?: boolean, discontinuity?: boolean }} opts */
+  push(u8, { first = false, discontinuity = false } = {}) {
+    if (first || discontinuity) assertSupported(u8);
+    // Timestamps restart after a discontinuity: drop mux.js's DTS/rollover state (keeps original values).
+    if (discontinuity) this.tx.setBaseMediaDecodeTime(0);
     this.tx.push(u8);
     this.tx.flush();
+    if (this.formatChanged) throw new Error('Formato video/audio che cambia a metà stream: non supportato.');
     const out = concat(this.chunks);
     this.chunks = [];
     return out;
   }
+}
+
+function sameBytes(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }

@@ -1,4 +1,5 @@
 import { parsePlaylist, variantLabel } from './m3u8.js';
+import { parseMpd, selectReps, repLabel } from './mpd.js';
 
 // ---------- Config ----------
 // Chrome Web Store policy: no downloading from YouTube. Hard-blocked.
@@ -85,7 +86,17 @@ async function onResponse(d) {
     } catch (e) { item.label = 'HLS'; item.error = String(e.message || e); }
   }
 
-  if (kind === 'dash') item.label = 'DASH · supporto in fase 2';
+  if (kind === 'dash') {
+    try {
+      const model = parseMpd(await (await fetch(d.url)).text(), d.url);
+      item.live = model.live;
+      const first = model.periods[0];
+      item.variants = (first?.video ?? []).map((r) => ({ uri: r.id, label: repLabel(r) }));
+      try { if (!model.live) selectReps(model, null); } catch (e) { if (/DRM/.test(e.message)) item.drm = true; else item.error = e.message; }
+      const dur = model.duration != null ? ` · ${fmtDur(model.duration)}` : '';
+      item.label = `DASH · ${item.variants.length || 'solo audio'}${item.variants.length ? ' qualità' : ''}${dur}${item.live ? ' · LIVE' : ''}`;
+    } catch (e) { item.label = 'DASH'; item.error = String(e.message || e); }
+  }
 
   await mutate(d.tabId, (items) => {
     if (items.some((i) => i.url === item.url)) return items;
@@ -147,13 +158,16 @@ async function startDownload(item, variantUri) {
     await chrome.downloads.download({ url: item.url, filename: `${base}.${ext}`, saveAs: false });
     return { direct: true };
   }
-  if (item.kind === 'hls') {
+  if (item.kind === 'hls' || item.kind === 'dash') {
+    if (item.live) throw new Error('Stream live: registrazione non supportata.');
     await ensureOffscreen();
     const jobId = crypto.randomUUID();
-    const target = variantUri || item.variants?.[0]?.uri || item.url;
-    const ruleId = await addHeaderRule(item, [item.url, target]);
+    // HLS: variant playlist URL. DASH: video Representation id.
+    const variant = variantUri || item.variants?.[0]?.uri || (item.kind === 'hls' ? item.url : null);
+    const hosts = item.kind === 'hls' && variant ? [item.url, variant] : [item.url];
+    const ruleId = await addHeaderRule(item, hosts);
     jobs.set(jobId, { ruleId, filename: base });
-    chrome.runtime.sendMessage({ to: 'offscreen', type: 'hls-start', jobId, url: item.url, variantUri: target });
+    chrome.runtime.sendMessage({ to: 'offscreen', type: 'job-start', kind: item.kind, jobId, url: item.url, variantUri: variant });
     return { jobId };
   }
   throw new Error('Formato non ancora supportato.');
@@ -198,7 +212,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case 'list': return (await getItems(msg.tabId)).filter((i) => !i.hidden);
       case 'download': return startDownload(msg.item, msg.variantUri);
       case 'cancel':
-        chrome.runtime.sendMessage({ to: 'offscreen', type: 'hls-cancel', jobId: msg.jobId });
+        chrome.runtime.sendMessage({ to: 'offscreen', type: 'job-cancel', jobId: msg.jobId });
         return finishJob(msg.jobId);
       case 'job-done': {
         const job = jobs.get(msg.jobId);

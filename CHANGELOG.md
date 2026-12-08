@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+### Added
+- DASH download: dependency-free MPD parser (works in the service worker, no DOMParser). SegmentTemplate with `$Number$`/`$Time$`/`$RepresentationID$`/`$Bandwidth$` (+ `%0Nd`), SegmentTimeline (incl. `r=-1`), SegmentList, SegmentBase with `sidx` (also hierarchical), attribute inheritance, nested BaseURL, multi-period. Quality picker in the popup; audio by Role=main / first set. Live, WebM, xlink periods and ContentProtection refused.
+- Timestamp discontinuities: HLS `EXT-X-DISCONTINUITY` and DASH period boundaries become seamless (each timeline domain starts where the previous one ended; A/V offset preserved inside each).
+- Several init segments in one stream are accepted when codec-identical; codec/resolution changes mid-stream are refused (fMP4: sample descriptions compared; TS: mux.js init compared).
+- `src/pipeline.js`: shared job plumbing used by the extension and the tests.
+- Tests: MPD unit tests; DASH integration (5 addressing modes, quality choice, multi-period, DRM refusal) with A/V offset checked against each raw track; discontinuity tests (TS + fMP4, resolution change refusal); E2E DASH cases.
+
 ## [0.4.0] - 2026-12-08
 ### Added
 - HLS TS → MP4: segments remuxed to fragmented MP4 with mux.js (Apache-2.0) and merged like fMP4. Every HLS download is now a single `.mp4`.

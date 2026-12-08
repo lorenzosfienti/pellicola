@@ -16,10 +16,10 @@ export function parsePlaylist(text, baseUrl) {
 
   const pl = {
     type: 'media', variants: [], renditions: [], segments: [],
-    map: null, endList: false, drm: false, mediaSequence: 0, duration: 0,
+    map: null, endList: false, drm: false, mediaSequence: 0, duration: 0, discontinuitySequence: 0,
   };
   let pendingVariant = null, key = null, map = null, dur = 0;
-  let byterange = null, lastRangeEnd = 0;
+  let byterange = null, lastRangeEnd = 0, disc = null;
 
   for (const line of lines) {
     if (line.startsWith('#EXT-X-STREAM-INF:')) {
@@ -50,6 +50,10 @@ export function parsePlaylist(text, baseUrl) {
       }
     } else if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
       pl.mediaSequence = parseInt(line.slice(22), 10) || 0;
+    } else if (line.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE:')) {
+      pl.discontinuitySequence = parseInt(line.slice(30), 10) || 0;
+    } else if (line === '#EXT-X-DISCONTINUITY') {
+      disc = (disc ?? pl.discontinuitySequence) + 1;
     } else if (line.startsWith('#EXT-X-MAP:')) {
       const a = parseAttrs(line.slice(11));
       map = { uri: abs(a.URI, baseUrl), range: a.BYTERANGE ? parseRange(a.BYTERANGE, 0) : null };
@@ -67,7 +71,8 @@ export function parsePlaylist(text, baseUrl) {
         pendingVariant = null;
       } else {
         const seq = pl.mediaSequence + pl.segments.length;
-        pl.segments.push({ uri, duration: dur, seq, key, range: byterange, map });
+        // domain: discontinuity sequence number (timestamps may restart at each one).
+        pl.segments.push({ uri, duration: dur, seq, key, range: byterange, map, domain: disc ?? pl.discontinuitySequence });
         pl.duration += dur;
         if (byterange) lastRangeEnd = byterange.offset + byterange.length;
         byterange = null; dur = 0;
@@ -102,13 +107,6 @@ export function pickAudio(renditions, groupId, lang = null) {
   const base = (l) => (l || '').toLowerCase().split('-')[0];
   return (lang && group.find((r) => base(r.language) === base(lang)))
     ?? group.find((r) => r.default) ?? group[0] ?? null;
-}
-
-/** Throws if the media playlist switches init segment midway (unsupported). */
-export function assertSingleMap(pl) {
-  const key = (m) => (m ? `${m.uri}|${m.range?.offset}|${m.range?.length}` : '');
-  const first = key(pl.segments[0]?.map);
-  if (pl.segments.some((s) => key(s.map) !== first)) throw new Error('Init segment che cambia a metà playlist: non supportato.');
 }
 
 export function variantLabel(v) {

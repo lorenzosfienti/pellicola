@@ -4,17 +4,18 @@ import { launch } from './cdp.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp } from 'node:fs/promises';
 import { join, resolve, extname } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { makeFixtures } from './fixtures.mjs';
-import { check } from '../helpers.mjs';
+import { check, rawDelta, dashLocalInputs } from '../helpers.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 const FIX = join(ROOT, 'test/fixtures/out');
 const SECONDS = 20;
 makeFixtures(FIX, SECONDS);
 
-const TYPES = { '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment', '.html': 'text/html' };
+const TYPES = { '.mpd': 'application/dash+xml', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment', '.html': 'text/html' };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/page.html') {
@@ -43,8 +44,8 @@ const browser = await launch({ extension: ROOT, downloadPath });
 const extId = await browser.extensionId('/src/background.js');
 const ext = await browser.open(`chrome-extension://${extId}/src/popup.html`);
 
-async function download(fixture) {
-  const page = await browser.open(`${base}/page.html?t=${fixture}&src=/${fixture}/index.m3u8`);
+async function download(fixture, manifest = 'index.m3u8', variant) {
+  const page = await browser.open(`${base}/page.html?t=${fixture}&src=/${fixture}/${manifest}`);
   let tabId;
   for (let i = 0; i < 50 && !tabId; i++) {
     tabId = await ext.eval(async (title) => (await chrome.tabs.query({ title }))[0]?.id, fixture);
@@ -60,7 +61,7 @@ async function download(fixture) {
 
   const before = await ext.eval(async () => (await chrome.downloads.search({})).map((d) => d.id));
   const t0 = Date.now();
-  const r = await ext.eval((item) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item }), items[0]);
+  const r = await ext.eval((item, variantUri) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, variantUri }), items[0], variant);
   assert.ok(r.ok, r.error);
 
   const dl = await ext.eval((before) => new Promise((res) => {
@@ -80,6 +81,15 @@ for (const fixture of ['ts-aes', 'ts-demuxed', 'fmp4-byterange', 'fmp4-demuxed']
   const { file, ms } = await download(fixture);
   assert.equal(extname(file), '.mp4', `${fixture}: estensione`);
   check(`${fixture} (${ms} ms)`, file, SECONDS, undefined, { source: join(FIX, fixture, 'index.m3u8') });
+}
+
+const height = (file) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=height', '-of', 'json', file])).streams[0].height;
+for (const [fixture, variant, h] of [['dash-number', '1', 180], ['dash-timeline', null, 360], ['dash-sidx', null, 360], ['dash-periods', null, 360]]) {
+  const { file, ms } = await download(fixture, 'index.mpd', variant ?? undefined);
+  assert.equal(extname(file), '.mp4', `${fixture}: estensione`);
+  const delta = rawDelta(await dashLocalInputs(join(FIX, fixture, 'index.mpd'), variant), join(FIX, 'merged'));
+  check(`${fixture} (${ms} ms)`, file, SECONDS, undefined, { delta });
+  assert.equal(height(file), h, `${fixture}: altezza`);
 }
 
 // OPFS must be empty once downloads completed and were released.

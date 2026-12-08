@@ -68,4 +68,19 @@ for (const dir of ['ts-hevc', 'ts-ac3']) {
   console.log(`ok ${dir} refused`);
 }
 
+// 6. Discontinuities (timestamps jump +500 s mid-stream): seamless output, TS and fMP4.
+for (const dir of ['ts-disc', 'fmp4-disc']) {
+  const inputs = localInputs(join(FIX, dir, 'index.m3u8'));
+  assert.deepEqual([...new Set(inputs[0].segments.map((s) => s.domain))], [0, 1], `${dir}: domini`);
+  const file = join(OUT, `${dir}.mp4`);
+  await mergeToFile(inputs, file);
+  check(dir, file, SECONDS, undefined, { source: join(FIX, dir, 'a.m3u8') });
+}
+
+// 7. Resolution change after a discontinuity: refused, not a broken file.
+for (const dir of ['ts-disc-resize', 'fmp4-disc-resize']) {
+  await assert.rejects(mergeToFile(localInputs(join(FIX, dir, 'index.m3u8')), join(OUT, `${dir}.mp4`)), /cambia a metà/);
+  console.log(`ok ${dir} refused`);
+}
+
 console.log('ts: all tests passed');

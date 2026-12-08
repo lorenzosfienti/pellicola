@@ -12,7 +12,7 @@ for (const item of items) $('#list').append(render(item));
 
 function render(item) {
   const li = document.createElement('li');
-  const blocked = item.drm ? 'DRM' : item.live ? 'Live' : item.kind === 'dash' ? 'DASH (fase 2)' : null;
+  const blocked = item.drm ? 'DRM' : item.live ? 'Live' : null;
   li.innerHTML = `
     <div class="title"></div>
     <div class="meta"></div>

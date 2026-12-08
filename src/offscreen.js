@@ -1,6 +1,6 @@
-import { parsePlaylist, ivFor, pickAudio, assertSingleMap } from './m3u8.js';
-import { FragmentMerger } from './mp4/merge.js';
-import { TsRemuxer } from './ts.js';
+import { parsePlaylist, ivFor, pickAudio } from './m3u8.js';
+import { FragmentMerger, loadInits, segmentSink } from './pipeline.js';
+import { parseMpd, dashInputs } from './mpd.js';
 import { runPool, HttpError } from './fetch-pool.js';
 import { OpfsFile, removeJobFile, sweepJobFiles } from './opfs.js';
 
@@ -13,8 +13,8 @@ const swept = sweepJobFiles().catch(console.error);
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.to !== 'offscreen') return;
-  if (msg.type === 'hls-start') runJob(msg.jobId, msg.url, msg.variantUri);
-  if (msg.type === 'hls-cancel') {
+  if (msg.type === 'job-start') runJob(msg.jobId, msg.kind, msg.url, msg.variantUri);
+  if (msg.type === 'job-cancel') {
     const ac = controllers.get(msg.jobId);
     if (ac) { ac.userCancelled = true; ac.abort(); }
   }
@@ -59,8 +59,15 @@ async function release(jobId) {
   await removeJobFile(jobId);
 }
 
-/** Media playlists to download: the chosen variant plus its audio rendition, if separate. */
-async function resolveInputs(url, variantUri, signal) {
+/**
+ * Media playlists to download. HLS: the chosen variant plus its audio rendition, if separate.
+ * DASH: chosen video Representation + best audio, all periods (as timeline domains).
+ */
+async function resolveInputs(kind, url, variantUri, signal) {
+  if (kind === 'dash') {
+    const model = parseMpd(new TextDecoder().decode(await fetchOne(url, signal)), url);
+    return dashInputs(model, variantUri, (u, range) => fetchOne(u, signal, range));
+  }
   const pl = await loadPlaylist(url, signal);
   if (pl.type !== 'master') return [pl];
   const v = pl.variants.find((x) => x.uri === variantUri) ?? pl.variants[0];
@@ -74,7 +81,6 @@ function validate(pl) {
   if (pl.drm) throw new Error('Contenuto protetto da DRM: non supportato.');
   if (!pl.endList) throw new Error('Stream live: registrazione non supportata.');
   if (!pl.segments.length) throw new Error('Playlist vuota.');
-  assertSingleMap(pl);
 }
 
 async function fetchSegment(seg, signal) {
@@ -84,14 +90,14 @@ async function fetchSegment(seg, signal) {
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: ivFor(seg) }, key, data));
 }
 
-async function runJob(jobId, url, variantUri) {
+async function runJob(jobId, kind, url, variantUri) {
   const ac = new AbortController();
   controllers.set(jobId, ac);
   const { signal } = ac;
   let out = null, merger = null;
   try {
     await swept;
-    const inputs = await resolveInputs(url, variantUri, signal);
+    const inputs = await resolveInputs(kind, url, variantUri, signal);
     inputs.forEach(validate);
     out = new OpfsFile(jobId);
     await out.open();
@@ -100,18 +106,9 @@ async function runJob(jobId, url, variantUri) {
     const done = inputs.map(() => 0), bytes = inputs.map(() => 0);
     const progress = () => toPopup({ type: 'progress', jobId, done: done.reduce((a, b) => a + b), total, bytes: bytes.reduce((a, b) => a + b) });
 
-    // fMP4 inputs: init from EXT-X-MAP. TS inputs: init produced by mux.js with the first segment.
-    const inits = await Promise.all(inputs.map((pl) => (pl.map ? fetchOne(pl.map.uri, signal, pl.map.range) : null)));
+    // fMP4 inputs: init from EXT-X-MAP (several allowed if codec-identical). TS: mux.js makes it.
+    const inits = await loadInits(inputs, (m) => fetchOne(m.uri, signal, m.range));
     merger = new FragmentMerger(inits, (u8) => out.write(u8));
-    const sinkFor = (i, pl) => {
-      if (pl.map) return (data, idx) => merger.push(i, data, pl.segments[idx].range?.offset ?? 0);
-      const remux = new TsRemuxer();
-      return async (data, idx) => {
-        const frag = remux.push(data, idx === 0);
-        if (!merger.hasInit(i) && remux.init) merger.setInit(i, remux.init);
-        if (frag.length) await merger.push(i, frag);
-      };
-    };
 
     const t0 = performance.now();
     const stats = await Promise.all(inputs.map((pl, i) => runPool({
@@ -121,7 +118,7 @@ async function runJob(jobId, url, variantUri) {
       ...(i === 0 ? { min: 6, max: 12 } : { min: 2, max: 4 }),
       log: (s) => log(jobId, `[${i}] ${s}`),
       fetchItem: (idx) => fetchSegment(pl.segments[idx], signal),
-      sink: sinkFor(i, pl),
+      sink: segmentSink(merger, i, pl),
       onProgress: (n, _t, b) => { done[i] = n; bytes[i] = b; progress(); },
     }).then(async (st) => { await merger.end(i); return st; })));
 

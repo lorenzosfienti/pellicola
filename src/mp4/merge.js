@@ -2,8 +2,12 @@
 //
 // Output layout: ftyp, moov (mvhd + one trak per input track + mvex/mehd/trex), then moof/mdat pairs
 // interleaved by decode time, then mfra. Sample data is never touched: only moov/moof are rewritten
-// (track_IDs remapped to 1..n, tfdt rebased to a common t0, trun data_offset recomputed relative to
-// the new moof). Durations are patched in place at the end via pwrite offsets.
+// (track_IDs remapped to 1..n, tfdt rebased, trun data_offset recomputed relative to the new moof).
+// Durations are patched in place at the end via pwrite offsets.
+//
+// Timeline: fragments carry a `domain` (HLS discontinuity sequence / DASH period). Within a domain all
+// inputs share one clock: origin = earliest fragment of that domain across inputs. Each domain starts
+// where the previous one actually ended, so discontinuities and period boundaries become seamless.
 // Pure JS, no browser APIs: runs in the offscreen doc and in Node tests.
 
 import { boxes, child, children, allChildren, box, concat, fields, fullHeader, versionFlags, view, hasDrmBoxes } from './box.js';
@@ -68,6 +72,19 @@ export function parseInit(u8) {
   });
   if (!tracks.length) throw new Error('Init segment senza tracce');
   return { tracks };
+}
+
+/**
+ * Can fragments described by init `b` be written under init `a`? Same tracks (IDs, handler,
+ * timescale) and byte-identical sample descriptions (codec config). Used when a playlist/MPD
+ * references several init segments (discontinuities, DASH periods).
+ */
+export function initsCompatible(a, b) {
+  const sig = (u8) => parseInit(u8).tracks.map((t) => {
+    const stsd = child(child(child(child(t.trak, 'mdia'), 'minf'), 'stbl'), 'stsd');
+    return `${t.srcId}|${t.handler}|${t.timescale}|${[...stsd.payload].join(',')}`;
+  }).join(';');
+  return sig(a) === sig(b);
 }
 
 // ---------- init building ----------
@@ -255,7 +272,7 @@ export class FragmentMerger {
     this.lock = Promise.resolve();
     this.pos = 0;
     this.seq = 0;
-    this.t0 = null;
+    this.domains = new Map(); // domain -> { origin (s, source clock), start (s, output timeline) }
     this.tfra = new Map(); // outId -> [{ time, moofOffset }]
     this.error = null;
     this.started = false;
@@ -276,7 +293,7 @@ export class FragmentMerger {
     const rank = (h) => ({ vide: 0, soun: 1 })[h] ?? 2;
     this.tracks = this.inputs.filter(Boolean).flatMap((inp) => inp.tracks)
       .sort((a, b) => rank(a.handler) - rank(b.handler) || a.input - b.input);
-    this.tracks.forEach((t, k) => { t.outId = k + 1; t.end = 0; t.offset = null; });
+    this.tracks.forEach((t, k) => { t.outId = k + 1; t.end = 0; });
     const { init, patch } = buildInit(this.tracks);
     this.patch = patch;
     await this.#out(init);
@@ -285,7 +302,7 @@ export class FragmentMerger {
   async #out(u8) { await this.write(u8); this.pos += u8.length; }
 
   /** Queue one downloaded segment of input `i` (segments of the same input must arrive in order). */
-  async push(i, u8, fileOffset = 0) {
+  async push(i, u8, fileOffset = 0, domain = 0) {
     if (this.error) throw this.error;
     if (!this.inputs[i]) throw new Error(`Input ${i} senza init segment`);
     const ctx = { tracksBySrcId: this.inputs[i].bySrc, fileOffset };
@@ -295,7 +312,7 @@ export class FragmentMerger {
       const trafs = allChildren(f.moof, 'traf').map((tb) => parseTraf(tb, ctx));
       if (!trafs.length) continue;
       const start = Math.min(...trafs.map((t) => t.decodeTime / t.track.timescale));
-      frags.push({ ...f, trafs, start, size: f.moof.size + f.mdat.size });
+      frags.push({ ...f, trafs, start, domain, size: f.moof.size + f.mdat.size });
     }
     frags.sort((a, b) => a.start - b.start); // stable: same-time fragments keep source order
     for (const f of frags) { this.queues[i].push(f); this.queueBytes[i] += f.size; }
@@ -323,13 +340,15 @@ export class FragmentMerger {
     if (this.error) throw this.error;
     while (this.#ready() && this.queues.some((q) => q.length)) {
       if (!this.started) { this.started = true; await this.#emitInit(); }
-      if (this.t0 === null) {
-        // First moment every input has data (or ended): common time origin. Use every queued
-        // fragment, not just queue heads: one segment can hold several (e.g. audio moof before video).
-        this.t0 = Math.min(...this.queues.flat().map((f) => f.start));
-      }
-      let best = -1;
-      this.queues.forEach((q, i) => { if (q.length && (best < 0 || q[0].start < this.queues[best][0].start)) best = i; });
+      // Next fragment: smallest output time among queue heads whose domain is established.
+      let best = -1, bestKey = Infinity;
+      this.queues.forEach((q, i) => {
+        const dom = q.length && this.#domain(q[0].domain);
+        if (!dom) return;
+        const key = dom.start + q[0].start - dom.origin;
+        if (key < bestKey) { bestKey = key; best = i; }
+      });
+      if (best < 0) break; // unreachable: the lowest head domain is always establishable
       const frag = this.queues[best].shift();
       this.queueBytes[best] -= frag.size;
       await this.#emitFragment(frag);
@@ -338,11 +357,26 @@ export class FragmentMerger {
     this.#wake();
   }
 
+  /**
+   * Domain timing, established once no input still has fragments of an earlier domain queued
+   * (so the previous domain is fully written and every input's first fragment of `d` is known).
+   * Origin: earliest queued fragment of `d` in any input (one segment may hold several fragments).
+   */
+  #domain(d) {
+    if (this.domains.has(d)) return this.domains.get(d);
+    if (this.queues.some((q) => q.length && q[0].domain < d)) return null;
+    const origin = Math.min(...this.queues.flat().filter((f) => f.domain === d).map((f) => f.start));
+    const start = this.domains.size ? Math.max(0, ...this.tracks.map((t) => t.end / t.timescale)) : 0;
+    const dom = { origin, start };
+    this.domains.set(d, dom);
+    return dom;
+  }
+
   async #emitFragment(frag) {
+    const dom = this.domains.get(frag.domain);
     const trafs = frag.trafs.map((t) => {
       const tr = t.track;
-      tr.offset ??= Math.round(this.t0 * tr.timescale);
-      const dt = Math.max(0, t.decodeTime - tr.offset);
+      const dt = Math.max(0, t.decodeTime - Math.round(dom.origin * tr.timescale) + Math.round(dom.start * tr.timescale));
       tr.end = Math.max(tr.end, dt + t.duration);
       return { t, bytes: buildTraf(t, dt), dt };
     });
