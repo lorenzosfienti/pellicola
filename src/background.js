@@ -105,7 +105,7 @@ async function ensureOffscreen() {
   if (await chrome.offscreen.hasDocument?.()) return;
   creating ??= chrome.offscreen.createDocument({
     url: 'src/offscreen.html', reasons: ['BLOBS'],
-    justification: 'Download HLS segments and assemble them into a single file',
+    justification: 'Download HLS segments and assemble them into a single file on disk (OPFS)',
   }).finally(() => { creating = null; });
   await creating;
 }
@@ -166,8 +166,32 @@ async function finishJob(jobId) {
   if (!job) return;
   jobs.delete(jobId);
   await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [job.ruleId] }).catch(() => {});
-  if (!jobs.size) setTimeout(() => { if (!jobs.size) chrome.offscreen.closeDocument().catch(() => {}); }, 60_000);
+  maybeCloseOffscreen();
 }
+
+// downloadId -> jobId of OPFS-backed blob downloads still being copied (survives SW restarts).
+const PENDING = 'pendingDownloads';
+const getPending = async () => (await chrome.storage.session.get(PENDING))[PENDING] ?? {};
+const setPending = (p) => chrome.storage.session.set({ [PENDING]: p });
+
+// Closing the offscreen doc revokes its blob URLs: wait for running jobs and in-flight copies.
+function maybeCloseOffscreen() {
+  setTimeout(async () => {
+    if (jobs.size || Object.keys(await getPending()).length) return;
+    chrome.offscreen.closeDocument().catch(() => {});
+  }, 60_000);
+}
+
+chrome.downloads.onChanged.addListener(async (delta) => {
+  if (!delta.state || delta.state.current === 'in_progress') return;
+  const pending = await getPending();
+  const jobId = pending[delta.id];
+  if (!jobId) return;
+  delete pending[delta.id];
+  await setPending(pending);
+  chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId }).catch(() => {});
+  maybeCloseOffscreen();
+});
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg.to !== 'background') return;
@@ -180,13 +204,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return finishJob(msg.jobId);
       case 'job-done': {
         const job = jobs.get(msg.jobId);
-        const id = await chrome.downloads.download({ url: msg.blobUrl, filename: `${job?.filename ?? 'video'}.${msg.ext}` });
-        const onChange = (delta) => {
-          if (delta.id !== id || !delta.state || delta.state.current === 'in_progress') return;
-          chrome.downloads.onChanged.removeListener(onChange);
-          chrome.runtime.sendMessage({ to: 'offscreen', type: 'revoke', blobUrl: msg.blobUrl });
-        };
-        chrome.downloads.onChanged.addListener(onChange);
+        try {
+          const id = await chrome.downloads.download({ url: msg.blobUrl, filename: `${job?.filename ?? 'video'}.${msg.ext}` });
+          await setPending({ ...(await getPending()), [id]: msg.jobId });
+          // Tiny files may finish before the pending entry exists: settle them here.
+          const [d] = await chrome.downloads.search({ id });
+          if (d && d.state !== 'in_progress') {
+            const { [id]: _, ...rest } = await getPending();
+            await setPending(rest);
+            chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId: msg.jobId }).catch(() => {});
+          }
+        } catch (e) {
+          chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId: msg.jobId }).catch(() => {});
+          throw e;
+        }
         return finishJob(msg.jobId);
       }
       case 'job-error': return finishJob(msg.jobId);

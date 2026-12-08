@@ -1,19 +1,22 @@
 # Pellicola
 
-MV3 video downloader for Chrome/Edge. Detects downloadable video/audio (MP4, HLS) on the current page and saves it as a single file — no companion app.
+Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video/audio (MP4, HLS) on the current page and saves it as a single file — no companion app, no account.
 
 ## Run
 1. `chrome://extensions` → Developer mode → **Load unpacked** → this folder.
 2. Open a page with a video, start playback, click the toolbar icon.
 
 ## Test
-`npm test` (Node ≥ 20) — parser, IV derivation, AES-128 roundtrip, DRM/fMP4/BYTERANGE cases.
+- `npm test` (Node ≥ 20) — HLS parser, IV derivation, AES-128, DRM/fMP4/BYTERANGE; fetch pool (ordering, retry, abort, bounded buffer, adaptive concurrency).
+- `npm run test:e2e` — real Chromium with the extension loaded (raw CDP, no Playwright): HLS fixtures generated with the `ffmpeg` CLI (TS + AES-128, fMP4 + BYTERANGE), output checked with `ffprobe`, OPFS cleanup verified. Needs `ffmpeg`/`ffprobe` and Chromium (`CHROMIUM=/path`, or the Playwright cache).
 
 ## Layout
 - `src/background.js` — detection (webRequest), per-tab store, DNR header rules, job orchestration
-- `src/offscreen.js` — HLS segment downloader, AES-128 decrypt, blob assembly
+- `src/offscreen.js` — HLS job: playlist, AES-128 decrypt, streaming write to OPFS, hand-off to `chrome.downloads`
+- `src/fetch-pool.js` — ordered download pool: adaptive concurrency (6→12), bounded reorder buffer, retry with backoff, MB/s stats
+- `src/opfs.js`, `src/opfs-writer.worker.js` — OPFS job files via `FileSystemSyncAccessHandle` in a worker
 - `src/m3u8.js` — dependency-free HLS parser
 - `src/popup.*` — UI
 
-## Known limits (v0.1)
-TS-based HLS is saved as `.ts` (plays in VLC/IINA; remux to MP4 in v0.2). No DASH download, no demuxed audio, no live, no DRM (by design), YouTube blocked (store policy). Everything is buffered in RAM.
+## Known limits (v0.2.0)
+TS-based HLS is saved as `.ts` (plays in VLC/IINA; remux to MP4 coming). No DASH download, no demuxed audio, no live, no DRM (by design), YouTube blocked (store policy). Segments stream to disk (OPFS): RAM stays bounded regardless of length.

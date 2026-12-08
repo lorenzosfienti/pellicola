@@ -1,1 +1,10 @@
-{"name":"pellicola","version":"0.1.0","type":"module","private":true,"scripts":{"test":"node test/m3u8.test.mjs"}}
+{
+  "name": "pellicola",
+  "version": "0.2.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node test/m3u8.test.mjs && node test/fetch-pool.test.mjs",
+    "test:e2e": "node test/e2e/smoke.mjs"
+  }
+}

@@ -63,7 +63,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (!li) return;
   if (msg.type === 'progress') {
     const p = $('progress', li);
-    if (p) { p.max = msg.total; p.value = msg.done; }
+    if (p) { p.max = msg.total; p.value = msg.done; p.title = `${(msg.bytes / 1048576).toFixed(1)} MB`; }
   } else if (msg.type === 'done') {
     $('.status', li).textContent = 'Completato ✓';
     $('button.ghost', li)?.remove();
