@@ -1,0 +1,196 @@
+import { parsePlaylist, variantLabel } from './m3u8.js';
+
+// ---------- Config ----------
+// Chrome Web Store policy: no downloading from YouTube. Hard-blocked.
+const BLOCKED_HOSTS = [/(^|\.)youtube\.com$/, /(^|\.)googlevideo\.com$/, /(^|\.)youtube-nocookie\.com$/];
+const MIN_PROGRESSIVE_BYTES = 512 * 1024;
+const RE_HLS_URL = /\.m3u8(\?|#|$)/i;
+const RE_DASH_URL = /\.mpd(\?|#|$)/i;
+const RE_SEGMENT = /\.(ts|m4s|m4f|cmfv|cmfa)(\?|#|$)/i;
+const RE_HLS_CT = /mpegurl/i;
+const RE_DASH_CT = /dash\+xml/i;
+const RE_AV_CT = /^(video|audio)\//i;
+
+// ---------- Per-tab store (survives SW restarts) ----------
+const k = (tabId) => `tab:${tabId}`;
+async function getItems(tabId) {
+  return (await chrome.storage.session.get(k(tabId)))[k(tabId)] ?? [];
+}
+let writeChain = Promise.resolve(); // serialize read-modify-write
+function mutate(tabId, fn) {
+  writeChain = writeChain.then(async () => {
+    const items = fn(await getItems(tabId));
+    await chrome.storage.session.set({ [k(tabId)]: items });
+    const visible = items.filter((i) => !i.hidden).length;
+    chrome.action.setBadgeText({ tabId, text: visible ? String(visible) : '' }).catch(() => {});
+  }).catch(console.error);
+  return writeChain;
+}
+const clearTab = (tabId) => chrome.storage.session.remove(k(tabId))
+  .then(() => chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {}));
+
+chrome.action.setBadgeBackgroundColor({ color: '#e63946' });
+chrome.tabs.onRemoved.addListener(clearTab);
+chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) clearTab(tabId); });
+
+// ---------- Detection ----------
+const header = (h, name) => h?.find((x) => x.name.toLowerCase() === name)?.value;
+const isBlocked = (url) => { try { return BLOCKED_HOSTS.some((r) => r.test(new URL(url).hostname)); } catch { return false; } };
+
+chrome.webRequest.onHeadersReceived.addListener(
+  (d) => { onResponse(d).catch(console.error); },
+  { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'other', 'object'] },
+  ['responseHeaders'],
+);
+
+async function onResponse(d) {
+  if (d.tabId < 0 || d.statusCode >= 400) return;
+  if (isBlocked(d.url) || (d.initiator && isBlocked(d.initiator))) return;
+
+  const ct = (header(d.responseHeaders, 'content-type') || '').split(';')[0].trim();
+  let kind = null;
+  if (RE_HLS_URL.test(d.url) || RE_HLS_CT.test(ct)) kind = 'hls';
+  else if (RE_DASH_URL.test(d.url) || RE_DASH_CT.test(ct)) kind = 'dash';
+  else if (RE_AV_CT.test(ct) && !RE_SEGMENT.test(d.url)) kind = 'progressive';
+  if (!kind) return;
+
+  const tab = await chrome.tabs.get(d.tabId).catch(() => null);
+  if (!tab || isBlocked(tab.url)) return;
+
+  const item = {
+    id: crypto.randomUUID(), kind, url: d.url, contentType: ct,
+    pageUrl: tab.url, pageTitle: tab.title || 'video', detectedAt: Date.now(),
+  };
+
+  if (kind === 'progressive') {
+    const range = header(d.responseHeaders, 'content-range'); // bytes 0-1/12345
+    const size = range ? +range.split('/')[1] : +header(d.responseHeaders, 'content-length');
+    if (!size || size < MIN_PROGRESSIVE_BYTES) return;
+    item.size = size;
+    item.label = `${ct || 'media'} · ${(size / 1048576).toFixed(1)} MB`;
+  }
+
+  if (kind === 'hls') {
+    try {
+      const pl = parsePlaylist(await (await fetch(d.url)).text(), d.url);
+      item.drm = pl.drm;
+      if (pl.type === 'master') {
+        item.variants = pl.variants.map((v) => ({ uri: v.uri, label: variantLabel(v), audioGroup: v.audioGroup }));
+        item.demuxedAudio = pl.renditions.some((r) => r.type === 'AUDIO' && r.uri);
+        item.label = `HLS · ${item.variants.length} qualità`;
+      } else {
+        item.live = !pl.endList;
+        item.label = `HLS · ${fmtDur(pl.duration)}${item.live ? ' · LIVE' : ''}`;
+      }
+    } catch (e) { item.label = 'HLS'; item.error = String(e.message || e); }
+  }
+
+  if (kind === 'dash') item.label = 'DASH · supporto in fase 2';
+
+  await mutate(d.tabId, (items) => {
+    if (items.some((i) => i.url === item.url)) return items;
+    // Hide media playlists already reachable via a detected master.
+    const childUrls = new Set(items.flatMap((i) => i.variants?.map((v) => v.uri) ?? []));
+    if (item.kind === 'hls' && childUrls.has(item.url)) item.hidden = true;
+    if (item.variants) for (const i of items) if (item.variants.some((v) => v.uri === i.url)) i.hidden = true;
+    return [...items, item];
+  });
+}
+
+const fmtDur = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+// ---------- Offscreen doc (long-running HLS jobs) ----------
+let creating = null;
+async function ensureOffscreen() {
+  if (await chrome.offscreen.hasDocument?.()) return;
+  creating ??= chrome.offscreen.createDocument({
+    url: 'src/offscreen.html', reasons: ['BLOBS'],
+    justification: 'Download HLS segments and assemble them into a single file',
+  }).finally(() => { creating = null; });
+  await creating;
+}
+
+// Send Referer/Origin of the source page on extension-initiated requests to the media host.
+let ruleSeq = 1000;
+async function addHeaderRule(item, mediaUrl) {
+  const id = ruleSeq++;
+  await chrome.declarativeNetRequest.updateSessionRules({
+    addRules: [{
+      id, priority: 1,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [
+          { header: 'referer', operation: 'set', value: item.pageUrl },
+          { header: 'origin', operation: 'set', value: new URL(item.pageUrl).origin },
+        ],
+      },
+      condition: {
+        tabIds: [chrome.tabs.TAB_ID_NONE],
+        initiatorDomains: [chrome.runtime.id],
+        requestDomains: [new URL(mediaUrl).hostname],
+      },
+    }],
+  });
+  return id;
+}
+
+// ---------- Jobs ----------
+const jobs = new Map(); // jobId -> { ruleId, filename }
+const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'video';
+
+async function startDownload(item, variantUri) {
+  if (item.drm) throw new Error('Contenuto protetto da DRM: non supportato.');
+  const base = safeName(item.pageTitle);
+
+  if (item.kind === 'progressive') {
+    const ext = (item.contentType.split('/')[1] || 'mp4').replace('mpeg', 'mp3').replace('quicktime', 'mov');
+    await chrome.downloads.download({ url: item.url, filename: `${base}.${ext}`, saveAs: false });
+    return { direct: true };
+  }
+  if (item.kind === 'hls') {
+    await ensureOffscreen();
+    const jobId = crypto.randomUUID();
+    const target = variantUri || item.url;
+    const v = item.variants?.find((x) => x.uri === target) ?? item.variants?.[0];
+    if (item.demuxedAudio && v?.audioGroup) throw new Error('Audio in traccia separata: serve il mux (fase 2).');
+    const ruleId = await addHeaderRule(item, target);
+    jobs.set(jobId, { ruleId, filename: base });
+    chrome.runtime.sendMessage({ to: 'offscreen', type: 'hls-start', jobId, url: target });
+    return { jobId };
+  }
+  throw new Error('Formato non ancora supportato.');
+}
+
+async function finishJob(jobId) {
+  const job = jobs.get(jobId);
+  if (!job) return;
+  jobs.delete(jobId);
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [job.ruleId] }).catch(() => {});
+  if (!jobs.size) setTimeout(() => { if (!jobs.size) chrome.offscreen.closeDocument().catch(() => {}); }, 60_000);
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg.to !== 'background') return;
+  (async () => {
+    switch (msg.type) {
+      case 'list': return (await getItems(msg.tabId)).filter((i) => !i.hidden);
+      case 'download': return startDownload(msg.item, msg.variantUri);
+      case 'cancel':
+        chrome.runtime.sendMessage({ to: 'offscreen', type: 'hls-cancel', jobId: msg.jobId });
+        return finishJob(msg.jobId);
+      case 'job-done': {
+        const job = jobs.get(msg.jobId);
+        const id = await chrome.downloads.download({ url: msg.blobUrl, filename: `${job?.filename ?? 'video'}.${msg.ext}` });
+        const onChange = (delta) => {
+          if (delta.id !== id || !delta.state || delta.state.current === 'in_progress') return;
+          chrome.downloads.onChanged.removeListener(onChange);
+          chrome.runtime.sendMessage({ to: 'offscreen', type: 'revoke', blobUrl: msg.blobUrl });
+        };
+        chrome.downloads.onChanged.addListener(onChange);
+        return finishJob(msg.jobId);
+      }
+      case 'job-error': return finishJob(msg.jobId);
+    }
+  })().then((r) => reply({ ok: true, data: r }), (e) => reply({ ok: false, error: String(e.message || e) }));
+  return true;
+});
