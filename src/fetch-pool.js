@@ -31,6 +31,7 @@ export function runPool({
   now = () => performance.now(),
   onProgress = () => {},
   log = () => {},
+  limiter = null,        // optional shared { acquire(), release() }: global connection cap
 }) {
   let conc = Math.min(min, max);
   let nextLaunch = 0, nextEmit = 0, inflight = 0, buffered = 0, bytes = 0;
@@ -70,7 +71,9 @@ export function runPool({
   async function fetchWithRetry(i) {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await fetchItem(i, signal);
+        if (!limiter) return await fetchItem(i, signal);
+        await limiter.acquire();
+        try { return await fetchItem(i, signal); } finally { limiter.release(); }
       } catch (e) {
         if (signal?.aborted) throw abortError(signal);
         if (attempt >= retries || !retryable(e)) throw e;
@@ -112,8 +115,9 @@ export function runPool({
         while (!settled && ready.has(nextEmit)) {
           const data = ready.get(nextEmit);
           ready.delete(nextEmit);
+          const size = data.byteLength; // read before sink: it may transfer (detach) the buffer
           await sink(data, nextEmit);
-          buffered -= data.byteLength;
+          buffered -= size;
           nextEmit++;
           onProgress(nextEmit, count, bytes);
           pump();

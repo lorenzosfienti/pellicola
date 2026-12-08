@@ -12,13 +12,15 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 2. Open a page with a video, start playback, click the toolbar icon.
 
 ## Test
-- `npm test` (Node ≥ 20) — HLS parser, IV derivation, AES-128, DRM/fMP4/BYTERANGE; fetch pool (ordering, retry, abort, bounded buffer, adaptive concurrency); fMP4 merger on ffmpeg-generated inputs (demuxed HLS, BYTERANGE, absolute `base_data_offset`, backpressure, DRM refusal), checked with `ffprobe` + full decode; TS remux (B-frames, demuxed audio, AES-128, HEVC/AC-3 refusal, discontinuities, format-change refusal); DASH (all segment addressing modes, quality choice, multi-period, DRM refusal). A/V sync is checked against the source's own video–audio offset (±2 ms; for DASH, against each raw track's own start). Skipped without ffmpeg.
-- `npm run test:e2e` — real Chromium with the extension loaded (raw CDP, no Playwright): HLS fixtures generated with the `ffmpeg` CLI (HLS: TS + AES-128, TS with separate audio, fMP4 + BYTERANGE, fMP4 with separate audio; DASH: $Number$ with quality choice, $Time$ timeline, SegmentBase/sidx over Range requests, two periods), output checked with `ffprobe`, OPFS cleanup verified. Needs `ffmpeg`/`ffprobe` and Chromium (`CHROMIUM=/path`, or the Playwright cache).
+- `npm test` (Node ≥ 20) — HLS parser, IV derivation, AES-128, DRM/fMP4/BYTERANGE; fetch pool (ordering, retry, abort, bounded buffer, detached buffers, adaptive concurrency); signed-URL refresh and global limiter; fMP4 merger on ffmpeg-generated inputs (demuxed HLS, BYTERANGE, absolute `base_data_offset`, backpressure, DRM refusal), checked with `ffprobe` + full decode; TS remux (B-frames, demuxed audio, AES-128, HEVC/AC-3 refusal, discontinuities, format-change refusal); DASH (all segment addressing modes, quality choice, multi-period, DRM refusal). A/V sync is checked against the source's own video–audio offset (±2 ms; for DASH, against each raw track's own start). Skipped without ffmpeg.
+- `npm run test:e2e` — real Chromium with the extension loaded (raw CDP, no Playwright): HLS fixtures generated with the `ffmpeg` CLI (HLS: TS + AES-128, TS with separate audio, fMP4 + BYTERANGE, fMP4 with separate audio; DASH: $Number$ with quality choice, $Time$ timeline, SegmentBase/sidx over Range requests, two periods; HLS with expiring signed URLs), output checked with `ffprobe`, OPFS cleanup verified. Needs `ffmpeg`/`ffprobe` and Chromium (`CHROMIUM=/path`, or the Playwright cache).
 
 ## Layout
 - `src/background.js` — detection (webRequest), per-tab store, DNR header rules, job orchestration
 - `src/offscreen.js` — HLS job: playlist, AES-128 decrypt, streaming write to OPFS, hand-off to `chrome.downloads`
 - `src/fetch-pool.js` — ordered download pool: adaptive concurrency (6→12), bounded reorder buffer, retry with backoff, MB/s stats
+- `src/refresh.js` — expired signed URLs (401/403/410): shared playlist/MPD reload + segment remap; global connection limiter
+- `src/remux.worker.js`, `src/remux-client.js` — mux.js runs in a module worker
 - `src/opfs.js`, `src/opfs-writer.worker.js` — OPFS job files via `FileSystemSyncAccessHandle` in a worker
 - `src/m3u8.js` — dependency-free HLS parser (variants, audio renditions)
 - `src/mpd.js` — dependency-free DASH MPD parser (no DOMParser): SegmentTemplate ($Number$/$Time$, SegmentTimeline), SegmentList, SegmentBase + sidx, multi-period
@@ -28,7 +30,7 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 - `src/mp4/` — ISO-BMFF box reader/writer and streaming fMP4 merger (video + audio → one MP4, track IDs remapped, timestamps rebased, `mfra` index)
 - `src/popup.*` — UI
 
-## Known limits (v0.5.0)
+## Known limits (v0.6.0)
 HLS TS needs H.264 + AAC (HEVC, AC-3, MP3 in TS are refused with a clear message). Codec or resolution changes mid-stream are refused. DASH: MP4 only (no WebM), no remote (xlink) periods. No live, no DRM (by design), YouTube blocked (store policy). Segments stream to disk (OPFS): RAM stays bounded regardless of length.
 
 ## Third-party code

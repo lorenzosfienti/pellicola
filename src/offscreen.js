@@ -1,6 +1,11 @@
 import { parsePlaylist, ivFor, pickAudio } from './m3u8.js';
 import { FragmentMerger, loadInits, segmentSink } from './pipeline.js';
 import { parseMpd, dashInputs } from './mpd.js';
+import { withRefresh, Limiter } from './refresh.js';
+import { WorkerRemuxer } from './remux-client.js';
+
+// Global cap on concurrent segment requests across all jobs (each pool still adapts within it).
+const limiter = new Limiter(16);
 import { runPool, HttpError } from './fetch-pool.js';
 import { OpfsFile, removeJobFile, sweepJobFiles } from './opfs.js';
 
@@ -66,14 +71,18 @@ async function release(jobId) {
 async function resolveInputs(kind, url, variantUri, signal) {
   if (kind === 'dash') {
     const model = parseMpd(new TextDecoder().decode(await fetchOne(url, signal)), url);
-    return dashInputs(model, variantUri, (u, range) => fetchOne(u, signal, range));
+    return Object.assign(await dashInputs(model, variantUri, (u, range) => fetchOne(u, signal, range)), { variantKey: variantUri });
   }
   const pl = await loadPlaylist(url, signal);
-  if (pl.type !== 'master') return [pl];
-  const v = pl.variants.find((x) => x.uri === variantUri) ?? pl.variants[0];
+  if (pl.type !== 'master') return Object.assign([pl], { variantKey: null });
+  // By URI first; on reload (signed URIs change) by the variant's bandwidth/resolution.
+  const v = pl.variants.find((x) => x.uri === variantUri)
+    ?? pl.variants.find((x) => variantUri?.bandwidth && x.bandwidth === variantUri.bandwidth && x.resolution === variantUri.resolution)
+    ?? pl.variants[0];
   const audio = pickAudio(pl.renditions, v.audioGroup);
   const uris = [v.uri, ...(audio && audio.uri !== v.uri ? [audio.uri] : [])];
-  return Promise.all(uris.map((u) => loadPlaylist(u, signal)));
+  const inputs = await Promise.all(uris.map((u) => loadPlaylist(u, signal)));
+  return Object.assign(inputs, { variantKey: { bandwidth: v.bandwidth, resolution: v.resolution } });
 }
 
 function validate(pl) {
@@ -94,11 +103,13 @@ async function runJob(jobId, kind, url, variantUri) {
   const ac = new AbortController();
   controllers.set(jobId, ac);
   const { signal } = ac;
-  let out = null, merger = null;
+  let out = null, merger = null, cleanup = () => {};
   try {
     await swept;
     const inputs = await resolveInputs(kind, url, variantUri, signal);
     inputs.forEach(validate);
+    // Signed URLs may expire during long jobs: re-resolve the same variant and remap segments.
+    const reload = async (i) => (await resolveInputs(kind, url, inputs.variantKey, signal))[i].segments;
     out = new OpfsFile(jobId);
     await out.open();
 
@@ -109,6 +120,8 @@ async function runJob(jobId, kind, url, variantUri) {
     // fMP4 inputs: init from EXT-X-MAP (several allowed if codec-identical). TS: mux.js makes it.
     const inits = await loadInits(inputs, (m) => fetchOne(m.uri, signal, m.range));
     merger = new FragmentMerger(inits, (u8) => out.write(u8));
+    const remuxers = [];
+    cleanup = () => remuxers.forEach((r) => r.close());
 
     const t0 = performance.now();
     const stats = await Promise.all(inputs.map((pl, i) => runPool({
@@ -117,8 +130,9 @@ async function runJob(jobId, kind, url, variantUri) {
       // Main (video) input gets most of the connections; audio segments are tiny.
       ...(i === 0 ? { min: 6, max: 12 } : { min: 2, max: 4 }),
       log: (s) => log(jobId, `[${i}] ${s}`),
-      fetchItem: (idx) => fetchSegment(pl.segments[idx], signal),
-      sink: segmentSink(merger, i, pl),
+      limiter,
+      fetchItem: withRefresh(pl.segments, () => reload(i), (seg) => fetchSegment(seg, signal), { log: (s) => log(jobId, `[${i}] ${s}`) }),
+      sink: segmentSink(merger, i, pl, () => { const r = new WorkerRemuxer(); remuxers.push(r); return r; }),
       onProgress: (n, _t, b) => { done[i] = n; bytes[i] = b; progress(); },
     }).then(async (st) => { await merger.end(i); return st; })));
 
@@ -144,6 +158,7 @@ async function runJob(jobId, kind, url, variantUri) {
     emit({ type: 'job-error', jobId, error });
     toPopup({ type: 'error', jobId, error });
   } finally {
+    cleanup();
     controllers.delete(jobId);
   }
 }

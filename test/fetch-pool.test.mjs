@@ -100,7 +100,17 @@ const chunk = (i, size = 1024) => new Uint8Array(size).fill(i % 256);
   assert.ok(stats.mbps > 0);
 }
 
-// 7. Empty job resolves.
+// 7. Sink that transfers (detaches) the buffer, far more data than maxBuffered: must not stall.
+{
+  const stats = await runPool({
+    count: 100, min: 6, max: 6, maxBuffered: 4 << 20,
+    fetchItem: async (i) => chunk(i, 1 << 20),
+    sink: async (d) => { structuredClone(d.buffer, { transfer: [d.buffer] }); assert.equal(d.byteLength, 0); },
+  });
+  assert.equal(stats.bytes, 100 << 20);
+}
+
+// 8. Empty job resolves.
 assert.equal((await runPool({ count: 0, fetchItem: async () => chunk(0), sink: async () => {} })).bytes, 0);
 
 console.log('fetch-pool: all tests passed');

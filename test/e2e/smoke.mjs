@@ -16,14 +16,27 @@ const SECONDS = 20;
 makeFixtures(FIX, SECONDS);
 
 const TYPES = { '.mpd': 'application/dash+xml', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment', '.html': 'text/html' };
+// /signed/...: simulated signed URLs. Playlist lines get ?g=<generation>; the generation rotates
+// every 6 segment requests and older tokens get 403 (like an expiring CDN signature).
+const signed = { gen: 1, served: 0, rejected: 0 };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (url.pathname.startsWith('/signed/')) {
+    const path = url.pathname.slice(7);
+    if (path.endsWith('.m3u8')) {
+      const text = (await readFile(join(FIX, path), 'utf8')).split('\n').map((l) => (l && !l.startsWith('#') ? `${l}?g=${signed.gen}` : l)).join('\n');
+      return res.writeHead(200, { 'content-type': TYPES['.m3u8'] }).end(text);
+    }
+    if (+url.searchParams.get('g') < signed.gen) { signed.rejected++; return res.writeHead(403).end(); }
+    if (++signed.served % 6 === 0) signed.gen++;
+    url.pathname = path;
+  }
   if (url.pathname === '/page.html') {
     res.writeHead(200, { 'content-type': 'text/html' });
     return res.end(`<title>${url.searchParams.get('t')}</title><script>fetch(${JSON.stringify(url.searchParams.get('src'))})</script>`);
   }
   try {
-    let body = await readFile(join(FIX, url.pathname));
+    let body = await readFile(join(FIX, decodeURIComponent(url.pathname)));
     let status = 200;
     const headers = { 'content-type': TYPES[extname(url.pathname)] ?? 'application/octet-stream', 'access-control-allow-origin': '*' };
     const m = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '');
@@ -52,10 +65,14 @@ async function download(fixture, manifest = 'index.m3u8', variant) {
     if (!tabId) await new Promise((r) => setTimeout(r, 100));
   }
 
+  // The page's fetch can beat the service worker's webRequest listener right after launch:
+  // re-issue it (like a user restarting playback) if nothing was detected.
   let items = [];
-  for (let i = 0; i < 50 && !items.length; i++) {
+  for (let i = 0; i < 60 && !items.length; i++) {
     items = (await ext.eval((tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'list', tabId }), tabId)).data;
-    if (!items.length) await new Promise((r) => setTimeout(r, 100));
+    if (items.length) break;
+    if (i % 20 === 19) await page.eval((src) => fetch(src), `/${fixture}/${manifest}`);
+    await new Promise((r) => setTimeout(r, 100));
   }
   assert.equal(items.length, 1, `${fixture}: media rilevato`);
 
@@ -81,6 +98,13 @@ for (const fixture of ['ts-aes', 'ts-demuxed', 'fmp4-byterange', 'fmp4-demuxed']
   const { file, ms } = await download(fixture);
   assert.equal(extname(file), '.mp4', `${fixture}: estensione`);
   check(`${fixture} (${ms} ms)`, file, SECONDS, undefined, { source: join(FIX, fixture, 'index.m3u8') });
+}
+
+// Expiring signed URLs: must reload the playlist and still produce a correct file.
+{
+  const { file, ms } = await download('signed/ts-demuxed', 'index.m3u8');
+  assert.ok(signed.rejected > 0, 'nessun 403 simulato');
+  check(`signed/ts-demuxed (${ms} ms, ${signed.rejected} × 403, ${signed.gen - 1} rotazioni)`, file, SECONDS, undefined, { source: join(FIX, 'ts-demuxed/index.m3u8') });
 }
 
 const height = (file) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=height', '-of', 'json', file])).streams[0].height;

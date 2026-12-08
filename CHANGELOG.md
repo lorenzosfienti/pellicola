@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+### Added
+- Expiring signed URLs: on 401/403/410 the playlist/MPD is reloaded once (shared by concurrent failures, max 5 per input), the same variant is re-selected (by bandwidth/resolution for HLS, Representation id for DASH) and segments are remapped.
+- Global cap of 16 concurrent segment requests across all jobs (each pool still adapts within it).
+- mux.js transmuxing runs in a module worker, off the offscreen document's main thread.
+- E2E: HLS behind simulated expiring signatures (token rotates every 6 segments, old tokens get 403).
+### Fixed
+- Download pool could stall after `maxBuffered` (64 MB) when the sink transferred the segment buffer (its size was read after the transfer). Affected TS downloads over 64 MB in 0.2.x–0.3.x.
+- E2E: detection race when the first page loads before the service worker's listener.
+
 ## [0.5.0] - 2026-12-08
 ### Added
 - DASH download: dependency-free MPD parser (works in the service worker, no DOMParser). SegmentTemplate with `$Number$`/`$Time$`/`$RepresentationID$`/`$Bandwidth$` (+ `%0Nd`), SegmentTimeline (incl. `r=-1`), SegmentList, SegmentBase with `sidx` (also hierarchical), attribute inheritance, nested BaseURL, multi-period. Quality picker in the popup; audio by Role=main / first set. Live, WebM, xlink periods and ContentProtection refused.
