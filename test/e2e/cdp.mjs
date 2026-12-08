@@ -23,13 +23,16 @@ export function findChromium() {
   throw new Error('Chromium non trovato: imposta CHROMIUM=/path/to/chromium (o `npx playwright install chromium`).');
 }
 
-export async function launch({ extension, downloadPath }) {
+export async function launch({ extension, downloadPath = tmpdir(), lang = null }) {
   const profile = await mkdtemp(join(tmpdir(), 'pellicola-'));
   mkdirSync(join(profile, 'Default'), { recursive: true });
   writeFileSync(join(profile, 'Default/Preferences'), JSON.stringify({ download: { default_directory: downloadPath, prompt_for_download: false } }));
   const proc = spawn(findChromium(), [
     '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, 'about:blank',
+    `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
+    // UI language (chrome.i18n.getUILanguage): --lang on Linux/Windows, AppleLanguages on macOS.
+    ...(lang ? [`--lang=${lang}`] : []),
+    'about:blank',
   ], { stdio: 'ignore' });
   let active;
   for (let i = 0; i < 100 && !active; i++) {
@@ -65,8 +68,16 @@ async function connect(url) {
     async open(url) {
       const { targetId } = await send('Target.createTarget', { url });
       const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+      // createTarget returns before navigation: wait until the requested document has loaded.
+      for (let i = 0; i < 200; i++) {
+        const r = await send('Runtime.evaluate', { expression: 'location.href + "|" + document.readyState', returnByValue: true }, sessionId).catch(() => null);
+        const [href, state] = (r?.result?.value ?? '|').split('|');
+        if (state === 'complete' && (url === 'about:blank' || href !== 'about:blank')) break;
+        await sleep(50);
+      }
       return {
         targetId,
+        send: (method, params) => send(method, params, sessionId),
         close: () => send('Target.closeTarget', { targetId }),
         async eval(fn, ...args) {
           const r = await send('Runtime.evaluate', {

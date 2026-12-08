@@ -171,3 +171,18 @@ export function makeLongFixture(root, seconds = 7200) {
     '-master_pl_name', 'index.m3u8', '-var_stream_map', 'v:0,agroup:aud a:0,agroup:aud,default:yes', 'stream_%v/media.m3u8'], { cwd: out });
   return out;
 }
+
+/** Demo media for store screenshots: HLS fMP4 ladder (720p/480p/360p) + shared audio rendition. */
+export function makeDemoFixture(root, seconds = 60) {
+  const out = join(root, 'demo-ladder');
+  if (existsSync(join(out, 'index.m3u8'))) return out;
+  mkdirSync(out, { recursive: true });
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...SRC, '-t', String(seconds),
+    '-map', '0:v', '-map', '0:v', '-map', '0:v', '-map', '1:a',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '60', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
+    '-s:v:0', '1280x720', '-b:v:0', '2500k', '-s:v:1', '854x480', '-b:v:1', '1200k', '-s:v:2', '640x360', '-b:v:2', '700k',
+    '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_segment_type', 'fmp4',
+    '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', 'stream_%v/seg%d.m4s', '-master_pl_name', 'index.m3u8',
+    '-var_stream_map', 'v:0,agroup:aud v:1,agroup:aud v:2,agroup:aud a:0,agroup:aud,default:yes', 'stream_%v/media.m3u8'], { cwd: out });
+  return out;
+}

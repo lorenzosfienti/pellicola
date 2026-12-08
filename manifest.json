@@ -1,8 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Pellicola — Video Downloader",
-  "version": "0.7.0",
-  "description": "Detects downloadable video/audio (MP4, HLS) on the current page and saves it.",
+  "name": "__MSG_name__",
+  "version": "0.8.0",
+  "description": "__MSG_description__",
+  "default_locale": "en",
+  "homepage_url": "https://github.com/lorenzosfienti/pellicola",
   "minimum_chrome_version": "116",
   "permissions": [
     "webRequest",
@@ -12,11 +14,24 @@
     "tabs",
     "declarativeNetRequestWithHostAccess"
   ],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "src/background.js", "type": "module" },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
   "action": {
     "default_popup": "src/popup.html",
-    "default_icon": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
   },
-  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" }
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
 }

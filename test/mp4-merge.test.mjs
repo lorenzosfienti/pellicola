@@ -6,6 +6,9 @@ import { hasFfmpeg, localInputs, mergeToFile, check as check_, probe } from './h
 import { readFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { setLang } from '../src/i18n.js';
+
+setLang('it'); // assertions below match the Italian messages
 
 if (!hasFfmpeg()) {
   console.log('mp4-merge: SKIP (ffmpeg/ffprobe non trovati)');

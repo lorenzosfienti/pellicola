@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; }
+  body {
+    width: 1400px; height: 560px; overflow: hidden; box-sizing: border-box; padding: 0 110px;
+    font-family: -apple-system, "SF Pro Display", "Segoe UI", system-ui, sans-serif; color: #fff;
+    background: radial-gradient(90% 130% at 85% 10%, #4a2232 0%, #17121d 50%, #0e0c13 100%);
+    display: grid; grid-template-columns: 300px 1fr; gap: 70px; align-items: center; position: relative;
+  }
+  img { width: 300px; height: 300px; filter: drop-shadow(0 24px 60px #e6394666); }
+  h1 { margin: 0 0 18px; font-size: 92px; letter-spacing: -0.03em; font-weight: 750; }
+  p { margin: 0; font-size: 34px; line-height: 1.3; color: #e9e3ef; max-width: 820px; }
+  .tags { margin-top: 30px; display: flex; gap: 12px; }
+  .tags span { font-size: 22px; font-weight: 600; padding: 8px 18px; border-radius: 999px; background: #ffffff14; border: 1px solid #ffffff26; }
+  .strip { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background:
+    repeating-linear-gradient(90deg, #e63946 0 34px, transparent 34px 50px); opacity: .5; }
+</style>
+<img src="icon.svg" alt="">
+<div>
+  <h1>Pellicola</h1>
+  <p>Save the video you're watching as a single MP4 — streams included, audio merged, no account.</p>
+  <div class="tags"><span>HLS</span><span>DASH</span><span>MP4</span><span>Free &amp; open source</span></div>
+</div>
+<div class="strip"></div>

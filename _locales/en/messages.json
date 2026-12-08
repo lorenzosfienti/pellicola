@@ -1,0 +1,10 @@
+{
+  "name": {
+    "message": "Pellicola — Video Downloader",
+    "description": "Extension name"
+  },
+  "description": {
+    "message": "Save the video you're watching as a single MP4, HLS and DASH streams included, audio merged. Free, open source, no account.",
+    "description": "Store/manifest short description (max 132)"
+  }
+}

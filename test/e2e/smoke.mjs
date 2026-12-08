@@ -77,6 +77,17 @@ async function download(fixture, manifest = 'index.m3u8', variant) {
   }
   assert.equal(items.length, 1, `${fixture}: media rilevato`);
 
+  // The real popup must render the detected item (catches top-level init errors in popup.js).
+  const pop = await browser.open(`chrome-extension://${extId}/src/popup.html?tabId=${tabId}`);
+  let rendered = [];
+  for (let i = 0; i < 50 && !rendered.length; i++) {
+    rendered = await pop.eval(() => [...document.querySelectorAll('li .meta')].map((m) => m.textContent));
+    if (!rendered.length) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(rendered.length, 1, `${fixture}: popup renderizza il media`);
+  assert.match(rendered[0], /^(HLS|DASH|video|audio)/, `${fixture}: descrizione popup`);
+  await pop.close();
+
   const before = await ext.eval(async () => (await chrome.downloads.search({})).map((d) => d.id));
   const t0 = Date.now();
   const r = await ext.eval((item, variantUri) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, variantUri }), items[0], variant);

@@ -12,5 +12,5 @@ if (pkg.version !== version) throw new Error(`Versioni diverse: manifest ${versi
 const out = resolve(root, 'dist', `pellicola-${version}.zip`);
 mkdirSync(resolve(root, 'dist'), { recursive: true });
 rmSync(out, { force: true });
-execFileSync('zip', ['-r', '-X', '-q', out, 'manifest.json', 'icons', 'src', 'LICENSE', 'THIRD_PARTY_LICENSES.md', '-x', '*.DS_Store'], { cwd: root, stdio: 'inherit' });
+execFileSync('zip', ['-r', '-X', '-q', out, 'manifest.json', '_locales', 'icons', 'src', 'LICENSE', 'THIRD_PARTY_LICENSES.md', '-x', '*.DS_Store'], { cwd: root, stdio: 'inherit' });
 console.log(execFileSync('unzip', ['-l', out]).toString().trim().split('\n').slice(-1)[0], '→', out);

@@ -1,6 +1,9 @@
 import { withRefresh, Limiter } from '../src/refresh.js';
 import { runPool, HttpError } from '../src/fetch-pool.js';
 import assert from 'node:assert/strict';
+import { setLang } from '../src/i18n.js';
+
+setLang('it'); // assertions below match the Italian messages
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

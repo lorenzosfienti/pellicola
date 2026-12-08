@@ -2,6 +2,7 @@
 // retry. Concurrent failures share one reload; a bounded number of reloads per input.
 
 import { HttpError } from './fetch-pool.js';
+import { t } from './i18n.js';
 
 const EXPIRED = new Set([401, 403, 410]);
 
@@ -17,9 +18,9 @@ export function withRefresh(segments, reload, fetchSeg, { maxReloads = 5, log = 
   const refresh = (seenGeneration) => {
     if (generation !== seenGeneration) return Promise.resolve(); // someone already reloaded
     pending ??= (async () => {
-      if (generation >= maxReloads) throw new Error('URL scaduti: troppi refresh della playlist.');
+      if (generation >= maxReloads) throw new Error(t('tokensExpired'));
       const fresh = await reload();
-      if (fresh.length !== segments.length) throw new Error('La playlist è cambiata durante il download.');
+      if (fresh.length !== segments.length) throw new Error(t('playlistChanged'));
       fresh.forEach((f, i) => { Object.assign(segments[i], { uri: f.uri, key: f.key ?? segments[i].key, range: f.range ?? segments[i].range }); });
       generation++;
       log(`URL scaduti: playlist ricaricata (${generation}/${maxReloads})`);

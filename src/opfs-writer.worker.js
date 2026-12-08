@@ -32,6 +32,6 @@ self.onmessage = async ({ data: m }) => {
   } catch (e) {
     try { handle?.close(); } catch {}
     handle = null;
-    self.postMessage({ id: m.id, ok: false, error: e.name === 'QuotaExceededError' ? 'Spazio su disco insufficiente.' : String(e.message || e) });
+    self.postMessage({ id: m.id, ok: false, error: e.name === 'QuotaExceededError' ? 'disk-full' : String(e.message || e) });
   }
 };

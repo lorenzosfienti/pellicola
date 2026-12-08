@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // OPFS job files: write through a worker, read back as a disk-backed File.
 
 const jobsDir = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('jobs', { create: true });
@@ -12,7 +14,7 @@ export class OpfsFile {
     this.worker.onmessage = ({ data }) => {
       const p = this.pending.get(data.id);
       this.pending.delete(data.id);
-      if (data.ok) { this.size = data.pos; p.resolve(data.pos); } else p.reject(new Error(data.error));
+      if (data.ok) { this.size = data.pos; p.resolve(data.pos); } else p.reject(new Error(data.error === 'disk-full' ? t('diskFull') : data.error));
     };
   }
 

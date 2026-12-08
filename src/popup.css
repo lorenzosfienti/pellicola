@@ -1,15 +1,28 @@
-:root { color-scheme: light dark; --accent: #e63946; font: 13px/1.4 system-ui, sans-serif; }
-body { width: 360px; margin: 0; }
-header { display: flex; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid #8884; }
-ul { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; }
-li { padding: 10px 12px; border-bottom: 1px solid #8882; display: grid; gap: 6px; }
+:root {
+  color-scheme: light dark;
+  --accent: #e63946; --accent-2: #ff6b5b;
+  --bg: #fff; --fg: #1d1b22; --muted: #6b6774; --line: #ebe8ef; --card: #faf9fb;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #18161d; --fg: #f1eef5; --muted: #a39fab; --line: #2b2832; --card: #201d26; }
+}
+body { width: 360px; margin: 0; background: var(--bg); color: var(--fg); }
+header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+header img { width: 22px; height: 22px; }
+header strong { font-size: 14px; letter-spacing: -0.01em; }
+#count { margin-left: auto; color: var(--muted); font-size: 12px; }
+ul { list-style: none; margin: 0; padding: 8px; max-height: 440px; overflow: auto; display: grid; gap: 8px; }
+li { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); display: grid; gap: 6px; }
 .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.meta { opacity: .7; font-size: 12px; }
+.meta { color: var(--muted); font-size: 12px; }
 .row { display: flex; gap: 6px; align-items: center; }
-select { flex: 1; min-width: 0; }
-button { background: var(--accent); color: #fff; border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer; }
-button:disabled { opacity: .4; cursor: default; }
-button.ghost { background: transparent; color: inherit; border: 1px solid #8886; }
-progress { width: 100%; accent-color: var(--accent); }
+select { flex: 1; min-width: 0; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: inherit; font: inherit; }
+button { background: linear-gradient(135deg, var(--accent-2), var(--accent)); color: #fff; border: 0; border-radius: 6px; padding: 6px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+button.ghost { background: transparent; color: inherit; border: 1px solid var(--line); font-weight: 500; }
+progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.pct { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ok { color: #2a9d5c; font-weight: 600; }
 .err { color: var(--accent); font-size: 12px; }
-#empty { padding: 16px 12px; opacity: .7; }
+#empty { padding: 18px 14px; color: var(--muted); margin: 0; }

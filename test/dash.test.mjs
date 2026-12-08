@@ -5,6 +5,9 @@ import { hasFfmpeg, mergeToFile, check, rawDelta, dashLocalInputs } from './help
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
+import { setLang } from '../src/i18n.js';
+
+setLang('it'); // assertions below match the Italian messages
 
 // ---------- unit ----------
 assert.equal(parseDuration('PT1H2M3.5S'), 3723.5);

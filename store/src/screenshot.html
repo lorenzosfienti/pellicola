@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- 1280×800 store screenshot: caption + browser mock with the demo page and the real popup capture. -->
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; }
+  body { width: 1280px; height: 800px; overflow: hidden; font-family: -apple-system, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(90% 120% at 90% 0%, #4a2232 0%, #17121d 55%, #0e0c13 100%); color: #fff; position: relative; }
+  .cap { position: absolute; left: 70px; top: 46px; right: 70px; }
+  .cap h1 { margin: 0 0 8px; font-size: 40px; letter-spacing: -0.02em; font-weight: 750; }
+  .cap p { margin: 0; font-size: 20px; color: #e3dcea; }
+  .win { position: absolute; left: 70px; top: 168px; width: 1140px; height: 700px; border-radius: 14px; overflow: hidden; background: #fff; box-shadow: 0 30px 80px #0008; }
+  .chrome { height: 78px; background: #ebe8ef; border-bottom: 1px solid #d9d5de; position: relative; }
+  .tabs { height: 38px; display: flex; align-items: flex-end; padding-left: 82px; }
+  .dots { position: absolute; left: 16px; top: 14px; display: flex; gap: 8px; } .dots i { width: 12px; height: 12px; border-radius: 50%; background: #ff5f57; } .dots i:nth-child(2) { background: #febc2e; } .dots i:nth-child(3) { background: #28c840; }
+  .tab { background: #fff; height: 30px; width: 260px; border-radius: 9px 9px 0 0; font-size: 13px; color: #333; display: flex; align-items: center; padding: 0 12px; box-sizing: border-box; }
+  .addr { position: absolute; left: 14px; right: 60px; top: 44px; height: 28px; border-radius: 14px; background: #fff; font-size: 13px; color: #555; display: flex; align-items: center; padding-left: 14px; }
+  .ext { position: absolute; right: 14px; top: 42px; width: 32px; height: 32px; border-radius: 8px; background: #d9d5de; display: grid; place-items: center; }
+  .ext img { width: 20px; height: 20px; }
+  .badge { position: absolute; right: 9px; top: 39px; background: #e63946; color: #fff; font-size: 10px; font-weight: 700; border-radius: 7px; padding: 0 4px; line-height: 14px; }
+  iframe { border: 0; width: 1140px; height: 622px; display: block; }
+  .popup { position: absolute; right: 86px; top: 238px; width: 360px; border-radius: 10px; box-shadow: 0 18px 50px #0006, 0 0 0 1px #0002; background: #fff; }
+</style>
+<div class="cap"><h1 id="h"></h1><p id="s"></p></div>
+<div class="win">
+  <div class="chrome">
+    <div class="dots"><i></i><i></i><i></i></div>
+    <div class="tabs"><div class="tab">Dolomites road trip — Day 3</div></div>
+    <div class="addr">trailbook.example/watch/dolomites-day-3</div>
+    <div class="ext"><img src="../../icons/48.png" alt=""></div><div class="badge" id="b">3</div>
+  </div>
+  <iframe id="f"></iframe>
+</div>
+<img class="popup" id="p" alt="">
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById('h').textContent = q.get('h');
+  document.getElementById('s').textContent = q.get('s');
+  document.getElementById('p').src = q.get('img');
+  document.getElementById('f').src = q.get('page');
+</script>

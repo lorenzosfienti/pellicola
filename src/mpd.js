@@ -3,6 +3,7 @@
 // parser ({ segments: [{ uri, range, map, domain, duration }] }) so the download pipeline is shared.
 
 import { boxes, view, versionFlags } from './mp4/box.js';
+import { t } from './i18n.js';
 
 // ---------- XML ----------
 
@@ -93,13 +94,13 @@ const hasDrm = (...els) => els.some((e) => kid(e, 'ContentProtection'));
  */
 export function parseMpd(text, url) {
   const mpd = kid(parseXml(text), 'MPD');
-  if (!mpd) throw new Error('Non è un MPD DASH');
+  if (!mpd) throw new Error('Not a DASH MPD');
   const live = mpd.attrs.type === 'dynamic';
   const total = parseDuration(mpd.attrs.mediaPresentationDuration);
   const mpdBase = baseUrl(mpd, url);
 
   const periodEls = kids(mpd, 'Period');
-  if (periodEls.some((p) => p.attrs['xlink:href'] || p.attrs.href)) throw new Error('Period remoti (xlink) non supportati.');
+  if (periodEls.some((p) => p.attrs['xlink:href'] || p.attrs.href)) throw new Error(t('xlink'));
   const periods = [];
   periodEls.forEach((p, index) => {
     const prev = periods[index - 1];
@@ -167,7 +168,7 @@ export function parseSidx(u8, at) {
     }
     return refs;
   }
-  throw new Error('sidx non trovato in indexRange');
+  throw new Error('sidx not found in indexRange');
 }
 
 /**
@@ -187,7 +188,7 @@ export async function resolveSegments(rep, fetchRange, domain = rep.period.index
     const startNumber = a.startNumber != null ? +a.startNumber : 1;
     const pto = +a.presentationTimeOffset || 0;
     const map = a.initialization ? { uri: new URL(fillTemplate(a.initialization, vars), rep.base).href, range: null } : null;
-    if (!map) throw new Error('SegmentTemplate senza initialization: non supportato.');
+    if (!map) throw new Error('SegmentTemplate without initialization: not supported.');
     const media = (number, time) => new URL(fillTemplate(a.media, { ...vars, Number: number, Time: time }), rep.base).href;
     const out = [];
     if (tpl.timeline) {
@@ -200,15 +201,15 @@ export async function resolveSegments(rep, fetchRange, domain = rep.period.index
         let r = +(s.attrs.r ?? 0);
         if (r < 0) {
           const next = S[i + 1]?.attrs.t != null ? +S[i + 1].attrs.t : end;
-          if (!Number.isFinite(next)) throw new Error('SegmentTimeline con r=-1 senza durata nota.');
+          if (!Number.isFinite(next)) throw new Error('SegmentTimeline r=-1 with unknown period duration.');
           r = Math.ceil((next - t) / d) - 1;
         }
         for (let k = 0; k <= r; k++, t += d, n++) out.push(seg(media(n, t), null, d / ts, map));
       });
     } else {
       const d = +a.duration;
-      if (!d) throw new Error('SegmentTemplate senza duration né SegmentTimeline.');
-      if (rep.period.duration == null) throw new Error('Durata del Period sconosciuta.');
+      if (!d) throw new Error('SegmentTemplate without duration or SegmentTimeline.');
+      if (rep.period.duration == null) throw new Error('Unknown period duration.');
       const count = Math.ceil((rep.period.duration * ts) / d - 1e-9);
       for (let k = 0; k < count; k++) out.push(seg(media(startNumber + k, pto + k * d), null, d / ts, map));
     }
@@ -219,14 +220,14 @@ export async function resolveSegments(rep, fetchRange, domain = rep.period.index
     const ts = +list.attrs.timescale || 1;
     const init = list.initialization;
     const map = init ? { uri: new URL(init.attrs.sourceURL || '', rep.base).href, range: parseRange(init.attrs.range) } : null;
-    if (!map) throw new Error('SegmentList senza Initialization: non supportato.');
+    if (!map) throw new Error('SegmentList without Initialization: not supported.');
     const d = (+list.attrs.duration || 0) / ts;
     return { map, segments: list.urls.map((u) => seg(new URL(u.attrs.media || '', rep.base).href, parseRange(u.attrs.mediaRange), d, map)) };
   }
 
   if (base) {
     const index = parseRange(base.attrs.indexRange);
-    if (!index) throw new Error('SegmentBase senza indexRange: non supportato.');
+    if (!index) throw new Error('SegmentBase without indexRange: not supported.');
     const initRange = parseRange(base.initialization?.attrs.range) ?? { offset: 0, length: index.offset };
     const map = { uri: rep.base, range: initRange };
     const expand = async (range) => {
@@ -240,7 +241,7 @@ export async function resolveSegments(rep, fetchRange, domain = rep.period.index
 
   // Single-segment representation: the BaseURL is a whole (non-fragmented) file. Not supported:
   // the pipeline expects fragments.
-  throw new Error('Representation senza SegmentTemplate/List/Base: non supportata.');
+  throw new Error('Representation without SegmentTemplate/List/Base: not supported.');
 }
 
 // ---------- selection ----------
@@ -257,9 +258,9 @@ function pickAudioSet(sets, lang) {
  * periods) + best audio, per period. Returns [videoReps, audioReps] (either may be empty).
  */
 export function selectReps(model, videoId) {
-  if (model.live) throw new Error('Stream live: registrazione non supportata.');
+  if (model.live) throw new Error(t('live'));
   const first = model.periods[0];
-  if (!first) throw new Error('MPD senza Period.');
+  if (!first) throw new Error('MPD without Period.');
   const want = first.video.find((r) => r.id === videoId) ?? first.video[0];
   let lang = null;
   const video = [], audio = [];
@@ -269,9 +270,9 @@ export function selectReps(model, videoId) {
     if (set) { lang ??= set.lang; audio.push(set.reps[0]); }
   }
   const all = [...video, ...audio];
-  if (!all.length) throw new Error('MPD senza tracce video/audio.');
-  if (all.some((r) => r.drm)) throw new Error('Contenuto protetto da DRM: non supportato.');
-  if (all.some((r) => /webm/i.test(r.mimeType))) throw new Error('DASH WebM non supportato (solo MP4).');
+  if (!all.length) throw new Error(t('noTracks'));
+  if (all.some((r) => r.drm)) throw Object.assign(new Error(t('drm')), { code: 'drm' });
+  if (all.some((r) => /webm/i.test(r.mimeType))) throw new Error(t('webm'));
   return [video, audio].filter((x) => x.length);
 }
 

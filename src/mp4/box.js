@@ -15,7 +15,7 @@ export function* boxes(u8) {
     if (size === 1) { size = Number(dv.getBigUint64(o + 8)); hdr = 16; }
     else if (size === 0) size = u8.length - o;
     const type = fourcc(u8, o + 4);
-    if (size < hdr || o + size > u8.length) throw new Error(`MP4 non valido: box '${type}' troncato`);
+    if (size < hdr || o + size > u8.length) throw new Error(`Invalid MP4: box '${type}' truncated`);
     yield { type, offset: o, size, hdr, bytes: u8.subarray(o, o + size), payload: u8.subarray(o + hdr, o + size) };
     o += size;
   }

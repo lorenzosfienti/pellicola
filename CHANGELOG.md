@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-08
+### Added
+- English UI (default) with Italian translation: `_locales/{en,it}` for name/description, `src/i18n.js` for popup and error messages (follows Chrome's UI language; `?lang=` override on extension pages).
+- New icon (film strip + download arrow) and store assets in `store/`: 128 px icon, 440×280 and 1400×560 promo tiles, 1280×800 screenshots (EN/IT) captured from the real popup mid-download. `scripts/render-assets.mjs`, `scripts/screenshots.mjs`.
+- `store/LISTING.md` (store texts EN/IT, permission justifications) and `PRIVACY.md`. `homepage_url` in the manifest.
+- Popup: logo, percentage + MB under the progress bar, `?tabId=N` to render it for a given tab.
+- E2E: the real popup is opened and must render each detected item.
+### Changed
+- Item descriptions (quality count, duration, separate audio) are built in the popup, so they follow its language.
+
 ## [0.7.0] - 2026-12-08
 ### Added
 - `npm run test:long`: 2-hour HLS (TS, separate audio, ~0.9 GB) through the real extension in Chromium. Samples the offscreen JS heap and every Chromium process's RSS; asserts no growth between early and late download (heap < 64 MB, RSS < 200 MB) and a bounded working set (< 768 MB over baseline), plus duration, clean full decode and A/V sync. Measured: 918 MB at ~280 MB/s, heap 3→7 MB, RSS +610 MB over baseline, flat.

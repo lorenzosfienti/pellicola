@@ -4,6 +4,7 @@
 
 import { FragmentMerger, initsCompatible } from './mp4/merge.js';
 import { TsRemuxer } from './ts.js';
+import { t } from './i18n.js';
 
 const mapKey = (m) => `${m.uri}|${m.range?.offset}|${m.range?.length}`;
 
@@ -15,11 +16,11 @@ export async function loadInits(inputs, fetchMap) {
   return Promise.all(inputs.map(async (pl) => {
     const withMap = pl.segments.filter((s) => s.map).length;
     if (!withMap) return null;
-    if (withMap !== pl.segments.length) throw new Error('Playlist che mescola segmenti TS e fMP4: non supportata.');
+    if (withMap !== pl.segments.length) throw new Error(t('mixedSegments'));
     const maps = [...new Map(pl.segments.map((s) => [mapKey(s.map), s.map])).values()];
     const bytes = await Promise.all(maps.map(fetchMap));
     if (bytes.slice(1).some((b) => !initsCompatible(bytes[0], b))) {
-      throw new Error('Formato video/audio che cambia a metà stream: non supportato.');
+      throw new Error(t('formatChange'));
     }
     return bytes[0];
   }));

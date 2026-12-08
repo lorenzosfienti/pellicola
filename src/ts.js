@@ -2,6 +2,7 @@
 
 import { Transmuxer } from './vendor/mux.js';
 import { concat } from './mp4/box.js';
+import { t } from './i18n.js';
 
 const VIDEO_TYPES = { 0x01: 'MPEG-1', 0x02: 'MPEG-2', 0x10: 'MPEG-4 Part 2', 0x1b: 'H.264', 0x24: 'HEVC', 0x42: 'AVS' };
 const AUDIO_TYPES = { 0x03: 'MP3', 0x04: 'MP3', 0x0f: 'AAC', 0x11: 'AAC-LATM', 0x81: 'AC-3', 0x87: 'E-AC-3' };
@@ -53,14 +54,14 @@ export function assertSupported(u8) {
   const types = probeTs(u8);
   if (types === null) {
     if (isPackedAac(u8)) return;
-    throw new Error('Formato del segmento non riconosciuto (né TS né AAC).');
+    throw new Error(t('unknownSegment'));
   }
   const bad = types.filter((t) => (VIDEO_TYPES[t] || AUDIO_TYPES[t]) && !SUPPORTED.has(t));
   if (bad.length) {
     const names = bad.map((t) => VIDEO_TYPES[t] || AUDIO_TYPES[t]).join(', ');
-    throw new Error(`Codec non supportato nel TS: ${names} (solo H.264 + AAC).`);
+    throw new Error(t('codecTs', { names }));
   }
-  if (!types.some((t) => SUPPORTED.has(t))) throw new Error('TS senza tracce H.264/AAC.');
+  if (!types.some((x) => SUPPORTED.has(x))) throw new Error(t('noAvTracks'));
 }
 
 /**
@@ -87,7 +88,7 @@ export class TsRemuxer {
     if (discontinuity) this.tx.setBaseMediaDecodeTime(0);
     this.tx.push(u8);
     this.tx.flush();
-    if (this.formatChanged) throw new Error('Formato video/audio che cambia a metà stream: non supportato.');
+    if (this.formatChanged) throw new Error(t('formatChange'));
     const out = concat(this.chunks);
     this.chunks = [];
     return out;

@@ -11,6 +11,7 @@
 // Pure JS, no browser APIs: runs in the offscreen doc and in Node tests.
 
 import { boxes, child, children, allChildren, box, concat, fields, fullHeader, versionFlags, view, hasDrmBoxes } from './box.js';
+import { t } from '../i18n.js';
 
 const MOVIE_TIMESCALE = 1000;
 const UNITY_MATRIX = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000];
@@ -22,7 +23,7 @@ const DATA_OFFSET = 0x1, FIRST_FLAGS = 0x4, S_DURATION = 0x100, S_SIZE = 0x200, 
 const NON_SYNC = 0x10000;
 
 export class DrmError extends Error {
-  constructor() { super('Contenuto protetto da DRM: non supportato.'); }
+  constructor() { super(t('drm')); this.code = 'drm'; }
 }
 
 // ---------- init parsing ----------
@@ -55,7 +56,7 @@ export function parseInit(u8) {
   if (hasDrmBoxes(u8)) throw new DrmError();
   const top = [...boxes(u8)];
   const moov = top.find((b) => b.type === 'moov');
-  if (!moov) throw new Error('Init segment senza moov');
+  if (!moov) throw new Error('Init segment without moov');
   const movieTimescale = mvhdTimescale(child(moov, 'mvhd').payload);
   const mvex = child(moov, 'mvex');
   const trex = new Map((mvex ? allChildren(mvex, 'trex') : []).map((b) => { const t = parseTrex(b.payload); return [t.id, t]; }));
@@ -70,7 +71,7 @@ export function parseInit(u8) {
       trex: trex.get(tkhd.id) ?? { id: tkhd.id, sampleDescriptionIndex: 1, duration: 0, size: 0, flags: 0 },
     };
   });
-  if (!tracks.length) throw new Error('Init segment senza tracce');
+  if (!tracks.length) throw new Error('Init segment without tracks');
   return { tracks };
 }
 
@@ -190,7 +191,7 @@ function parseTraf(traf, ctx) {
     else if (c.type === 'senc' || c.type === 'saiz' || c.type === 'saio') throw new DrmError();
     else rest.push(c.bytes);
   }
-  if (!tfhd || !tfdt) throw new Error('traf senza tfhd/tfdt');
+  if (!tfhd || !tfdt) throw new Error('traf without tfhd/tfdt');
 
   const hp = tfhd.payload, hdv = view(hp);
   const { flags: hf } = versionFlags(hp);
@@ -204,7 +205,7 @@ function parseTraf(traf, ctx) {
   const defFlags = hf & DEF_FLAGS ? hdv.getUint32(o) : null;
 
   const track = ctx.tracksBySrcId.get(srcId);
-  if (!track) throw new Error(`traf per traccia sconosciuta ${srcId}`);
+  if (!track) throw new Error(`traf for unknown track ${srcId}`);
 
   const { version: dv_ } = versionFlags(tfdt.payload);
   const decodeTime = dv_ === 1 ? Number(view(tfdt.payload).getBigUint64(4)) : view(tfdt.payload).getUint32(4);
@@ -216,7 +217,7 @@ function parseTraf(traf, ctx) {
   const runs = truns.map((t, ti) => {
     const p = t.payload, dv = view(p);
     const { version, flags } = versionFlags(p);
-    if (!(flags & DATA_OFFSET)) throw new Error('trun senza data_offset non supportato');
+    if (!(flags & DATA_OFFSET)) throw new Error('trun without data_offset: not supported');
     const count = dv.getUint32(4);
     const dataOffset = dv.getInt32(8);
     let q = 12;
@@ -279,7 +280,7 @@ export class FragmentMerger {
   }
 
   setInit(i, u8) {
-    if (this.started) throw new Error('setInit dopo l\'inizio dello stream');
+    if (this.started) throw new Error('setInit after the stream started');
     const inp = parseInit(u8);
     inp.bySrc = new Map(inp.tracks.map((t) => [t.srcId, t]));
     for (const t of inp.tracks) t.input = i;
@@ -304,7 +305,7 @@ export class FragmentMerger {
   /** Queue one downloaded segment of input `i` (segments of the same input must arrive in order). */
   async push(i, u8, fileOffset = 0, domain = 0) {
     if (this.error) throw this.error;
-    if (!this.inputs[i]) throw new Error(`Input ${i} senza init segment`);
+    if (!this.inputs[i]) throw new Error(`Input ${i} without init segment`);
     const ctx = { tracksBySrcId: this.inputs[i].bySrc, fileOffset };
     const frags = [];
     for (const f of splitFragments(u8, fileOffset)) {
@@ -326,7 +327,7 @@ export class FragmentMerger {
 
   end(i) { this.ended[i] = true; return this.#schedule(); }
 
-  abort(e = new Error('Annullato')) { this.error ??= e; this.#wake(); }
+  abort(e = new Error(t('cancelled'))) { this.error ??= e; this.#wake(); }
 
   #ready() { return this.queues.every((q, i) => q.length || this.ended[i]); }
   #wake() { const w = this.waiters; this.waiters = []; w.forEach((r) => r()); }
@@ -389,7 +390,7 @@ export class FragmentMerger {
     for (const { t, bytes } of trafs) {
       for (const r of t.runs) {
         const posInMdat = r.posInSegment - frag.mdat.offset;
-        if (posInMdat < frag.mdat.hdr || posInMdat > frag.mdat.size) throw new Error('trun data_offset fuori dal mdat');
+        if (posInMdat < frag.mdat.hdr || posInMdat > frag.mdat.size) throw new Error('trun data_offset outside mdat');
         dv.setInt32(trafPos + r.fieldInTraf, moof.length + posInMdat);
       }
       trafPos += bytes.length;
@@ -412,7 +413,7 @@ export class FragmentMerger {
   async finish() {
     this.ended.fill(true);
     await this.#schedule();
-    if (!this.started) throw new Error('Nessun frammento scaricato');
+    if (!this.started) throw new Error(t('noFragments'));
 
     const tfras = [...this.tfra].map(([id, entries]) => box('tfra', fullHeader(1, 0),
       fields([['u32', id], ['u32', 0], ['u32', entries.length]]),

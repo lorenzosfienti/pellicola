@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; }
+  body {
+    width: 440px; height: 280px; overflow: hidden; box-sizing: border-box; padding: 34px 32px;
+    font-family: -apple-system, "SF Pro Display", "Segoe UI", system-ui, sans-serif; color: #fff;
+    background: radial-gradient(120% 140% at 100% 0%, #3a1f2b 0%, #16121c 55%, #0f0d14 100%);
+    display: grid; grid-template-columns: 112px 1fr; gap: 22px; align-items: center;
+  }
+  img { width: 112px; height: 112px; filter: drop-shadow(0 10px 24px #e6394655); }
+  h1 { margin: 0 0 8px; font-size: 38px; letter-spacing: -0.02em; font-weight: 750; }
+  p { margin: 0; font-size: 16px; line-height: 1.35; color: #e9e3ef; }
+  .tags { margin-top: 14px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .tags span { font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 999px; background: #ffffff14; border: 1px solid #ffffff22; }
+  .strip { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background:
+    repeating-linear-gradient(90deg, #e63946 0 18px, transparent 18px 26px); opacity: .55; }
+</style>
+<img src="icon.svg" alt="">
+<div>
+  <h1>Pellicola</h1>
+  <p>Save the video you're watching as a single MP4.</p>
+  <div class="tags"><span>HLS</span><span>DASH</span><span>MP4</span><span>Free</span></div>
+</div>
+<div class="strip"></div>

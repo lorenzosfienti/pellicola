@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Store/toolbar icon: 96 px artwork centred in 128 (Chrome Web Store guideline). -->
+  <defs>
+    <linearGradient id="body" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff6b5b"/>
+      <stop offset="1" stop-color="#d0263a"/>
+    </linearGradient>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2233"/>
+      <stop offset="1" stop-color="#14111a"/>
+    </linearGradient>
+  </defs>
+  <!-- film strip -->
+  <rect x="16" y="16" width="96" height="96" rx="22" fill="url(#body)"/>
+  <!-- sprocket holes -->
+  <g fill="#fff" fill-opacity=".92">
+    <rect x="24" y="25" width="9" height="9" rx="2.5"/><rect x="24" y="43" width="9" height="9" rx="2.5"/>
+    <rect x="24" y="61" width="9" height="9" rx="2.5"/><rect x="24" y="79" width="9" height="9" rx="2.5"/>
+    <rect x="24" y="97" width="9" height="6" rx="2.5"/>
+    <rect x="95" y="25" width="9" height="9" rx="2.5"/><rect x="95" y="43" width="9" height="9" rx="2.5"/>
+    <rect x="95" y="61" width="9" height="9" rx="2.5"/><rect x="95" y="79" width="9" height="9" rx="2.5"/>
+    <rect x="95" y="97" width="9" height="6" rx="2.5"/>
+  </g>
+  <!-- frame window -->
+  <rect x="40" y="24" width="48" height="80" rx="7" fill="url(#frame)"/>
+  <!-- download arrow -->
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 37 V73" stroke-width="10"/>
+    <path d="M50 61 L64 75 L78 61" stroke-width="10"/>
+    <path d="M51 91 H77" stroke-width="8" stroke="#ff6b5b"/>
+  </g>
+</svg>

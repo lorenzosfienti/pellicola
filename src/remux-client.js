@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 // TsRemuxer-compatible proxy running mux.js in a module worker (same push/init interface).
 
 export class WorkerRemuxer {
@@ -14,7 +16,7 @@ export class WorkerRemuxer {
       p.resolve(data.frag);
     };
     this.worker.onerror = (e) => {
-      for (const p of this.pending.values()) p.reject(new Error(e.message || 'Errore nel worker di remux'));
+      for (const p of this.pending.values()) p.reject(new Error(e.message || t('remuxWorker')));
       this.pending.clear();
     };
   }

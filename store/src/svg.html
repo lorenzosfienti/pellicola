@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- Wrapper used by scripts/render-assets.mjs: ?f=<svg file>&s=<size> -->
+<style>html,body{margin:0;background:transparent}img{display:block}</style>
+<img id="i">
+<script>
+  const q = new URLSearchParams(location.search);
+  const img = document.getElementById('i');
+  img.width = img.height = +q.get('s');
+  img.src = q.get('f');
+</script>

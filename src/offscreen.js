@@ -8,6 +8,7 @@ import { WorkerRemuxer } from './remux-client.js';
 const limiter = new Limiter(16);
 import { runPool, HttpError } from './fetch-pool.js';
 import { OpfsFile, removeJobFile, sweepJobFiles } from './opfs.js';
+import { t } from './i18n.js';
 
 const controllers = new Map();
 const keyCache = new Map();
@@ -86,10 +87,10 @@ async function resolveInputs(kind, url, variantUri, signal) {
 }
 
 function validate(pl) {
-  if (pl.type === 'master') throw new Error('Master playlist annidata: non supportata.');
-  if (pl.drm) throw new Error('Contenuto protetto da DRM: non supportato.');
-  if (!pl.endList) throw new Error('Stream live: registrazione non supportata.');
-  if (!pl.segments.length) throw new Error('Playlist vuota.');
+  if (pl.type === 'master') throw new Error(t('nestedMaster'));
+  if (pl.drm) throw new Error(t('drm'));
+  if (!pl.endList) throw new Error(t('live'));
+  if (!pl.segments.length) throw new Error(t('emptyPlaylist'));
 }
 
 async function fetchSegment(seg, signal) {
@@ -150,7 +151,7 @@ async function runJob(jobId, kind, url, variantUri) {
     emit({ type: 'job-done', jobId, blobUrl, ext: 'mp4' });
     toPopup({ type: 'done', jobId });
   } catch (e) {
-    const error = ac.userCancelled ? 'Annullato' : String(e.message || e);
+    const error = ac.userCancelled ? t('cancelled') : String(e.message || e);
     ac.abort(); // stop the other input's pool
     merger?.abort(e);
     await out?.close().catch(() => {});
