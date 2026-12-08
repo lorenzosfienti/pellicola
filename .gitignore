@@ -2,3 +2,5 @@
 node_modules/
 PRD.md
 *.zip
+!icons/
+!icons/*.png
