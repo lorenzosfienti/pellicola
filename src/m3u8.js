@@ -34,7 +34,8 @@ export function parsePlaylist(text, baseUrl) {
     } else if (line.startsWith('#EXT-X-MEDIA:')) {
       const a = parseAttrs(line.slice(13));
       pl.renditions.push({
-        type: a.TYPE, groupId: a['GROUP-ID'], name: a.NAME,
+        type: a.TYPE, groupId: a['GROUP-ID'], name: a.NAME, language: a.LANGUAGE || null,
+        default: a.DEFAULT === 'YES', autoselect: a.AUTOSELECT === 'YES',
         uri: a.URI ? abs(a.URI, baseUrl) : null,
       });
     } else if (line.startsWith('#EXT-X-SESSION-KEY:') || line.startsWith('#EXT-X-KEY:')) {
@@ -66,7 +67,7 @@ export function parsePlaylist(text, baseUrl) {
         pendingVariant = null;
       } else {
         const seq = pl.mediaSequence + pl.segments.length;
-        pl.segments.push({ uri, duration: dur, seq, key, range: byterange });
+        pl.segments.push({ uri, duration: dur, seq, key, range: byterange, map });
         pl.duration += dur;
         if (byterange) lastRangeEnd = byterange.offset + byterange.length;
         byterange = null; dur = 0;
@@ -92,6 +93,22 @@ export function ivFor(segment) {
     new DataView(iv.buffer).setUint32(12, segment.seq);
   }
   return iv;
+}
+
+/** Audio rendition for a variant's group: DEFAULT=YES, else matching `lang`, else first with a URI. */
+export function pickAudio(renditions, groupId, lang = null) {
+  if (!groupId) return null;
+  const group = renditions.filter((r) => r.type === 'AUDIO' && r.groupId === groupId && r.uri);
+  const base = (l) => (l || '').toLowerCase().split('-')[0];
+  return (lang && group.find((r) => base(r.language) === base(lang)))
+    ?? group.find((r) => r.default) ?? group[0] ?? null;
+}
+
+/** Throws if the media playlist switches init segment midway (unsupported). */
+export function assertSingleMap(pl) {
+  const key = (m) => (m ? `${m.uri}|${m.range?.offset}|${m.range?.length}` : '');
+  const first = key(pl.segments[0]?.map);
+  if (pl.segments.some((s) => key(s.map) !== first)) throw new Error('Init segment che cambia a metà playlist: non supportato.');
 }
 
 export function variantLabel(v) {

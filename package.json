@@ -1,10 +1,10 @@
 {
   "name": "pellicola",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node test/m3u8.test.mjs && node test/fetch-pool.test.mjs",
+    "test": "node test/m3u8.test.mjs && node test/fetch-pool.test.mjs && node test/mp4-merge.test.mjs",
     "test:e2e": "node test/e2e/smoke.mjs"
   },
   "license": "MIT"

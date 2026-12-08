@@ -3,7 +3,7 @@
 import { launch } from './cdp.mjs';
 import { createServer } from 'node:http';
 import { readFile, mkdtemp } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve, extname } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -76,9 +76,12 @@ async function download(fixture) {
   return { file: dl.filename, ms: Date.now() - t0 };
 }
 
-const probe = (file) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_name', '-of', 'json', file]));
+const probe = (file) => ({
+  ...JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_name,start_time', '-of', 'json', file])),
+  decodeErrors: spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'null', '-']).stderr.toString().trim(),
+});
 
-for (const [fixture, ext_] of [['ts-aes', '.ts'], ['fmp4-byterange', '.mp4']]) {
+for (const [fixture, ext_] of [['ts-aes', '.ts'], ['fmp4-byterange', '.mp4'], ['fmp4-demuxed', '.mp4']]) {
   const { file, ms } = await download(fixture);
   assert.equal(extname(file), ext_);
   const p = probe(file);
@@ -86,6 +89,9 @@ for (const [fixture, ext_] of [['ts-aes', '.ts'], ['fmp4-byterange', '.mp4']]) {
   assert.deepEqual(codecs, ['aac', 'h264'], `${fixture}: codec`);
   const dur = +p.format.duration;
   assert.ok(Math.abs(dur - SECONDS) <= 0.1, `${fixture}: durata ${dur}`);
+  assert.equal(p.decodeErrors, '', `${fixture}: errori di decodifica`);
+  const starts = p.streams.map((s) => +s.start_time);
+  assert.ok(Math.max(...starts) - Math.min(...starts) < 0.05, `${fixture}: A/V start ${starts}`);
   console.log(`ok ${fixture}: ${codecs.join('+')} ${dur.toFixed(2)}s in ${ms} ms`);
 }
 

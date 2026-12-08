@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-08
+### Added
+- Streaming fMP4 merger (pure JS, no deps): video + separate audio rendition → one fragmented MP4. Single `moov` with remapped tracks (video=1, audio=2) and `mvex`/`trex`, `moof`/`mdat` interleaved by decode time, `tfdt` rebased to a common origin, `trun` data offsets recomputed (also from absolute `base_data_offset`), `edts` rescaled, `mfra` seek index, durations patched in place.
+- HLS fMP4 with separate audio (`EXT-X-MEDIA TYPE=AUDIO`) is now downloadable: DEFAULT rendition of the chosen variant's group.
+- DRM check on init segments (`encv`/`enca`/`sinf`/`tenc`/`pssh`) and fragments (`senc`/`saiz`/`saio`).
+- Merger tests on ffmpeg-generated inputs; E2E case for demuxed fMP4 HLS; decode-error and A/V start checks.
+### Changed
+- All fMP4 HLS downloads go through the merger (strips `styp`/`sidx`/`emsg`, normalized timestamps).
+- Init segment changing mid-playlist is refused explicitly.
+
 ## [0.2.1] - 2026-12-08
 ### Changed
 - Open source under the MIT license: added LICENSE, scope/usage policy and contributing notes in README.

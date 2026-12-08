@@ -112,7 +112,7 @@ async function ensureOffscreen() {
 
 // Send Referer/Origin of the source page on extension-initiated requests to the media host.
 let ruleSeq = 1000;
-async function addHeaderRule(item, mediaUrl) {
+async function addHeaderRule(item, mediaUrls) {
   const id = ruleSeq++;
   await chrome.declarativeNetRequest.updateSessionRules({
     addRules: [{
@@ -127,7 +127,7 @@ async function addHeaderRule(item, mediaUrl) {
       condition: {
         tabIds: [chrome.tabs.TAB_ID_NONE],
         initiatorDomains: [chrome.runtime.id],
-        requestDomains: [new URL(mediaUrl).hostname],
+        requestDomains: [...new Set(mediaUrls.map((u) => new URL(u).hostname))],
       },
     }],
   });
@@ -150,12 +150,10 @@ async function startDownload(item, variantUri) {
   if (item.kind === 'hls') {
     await ensureOffscreen();
     const jobId = crypto.randomUUID();
-    const target = variantUri || item.url;
-    const v = item.variants?.find((x) => x.uri === target) ?? item.variants?.[0];
-    if (item.demuxedAudio && v?.audioGroup) throw new Error('Audio in traccia separata: serve il mux (fase 2).');
-    const ruleId = await addHeaderRule(item, target);
+    const target = variantUri || item.variants?.[0]?.uri || item.url;
+    const ruleId = await addHeaderRule(item, [item.url, target]);
     jobs.set(jobId, { ruleId, filename: base });
-    chrome.runtime.sendMessage({ to: 'offscreen', type: 'hls-start', jobId, url: target });
+    chrome.runtime.sendMessage({ to: 'offscreen', type: 'hls-start', jobId, url: item.url, variantUri: target });
     return { jobId };
   }
   throw new Error('Formato non ancora supportato.');

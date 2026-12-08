@@ -21,6 +21,20 @@ export function makeFixtures(root, seconds = 20) {
     return ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod', '-hls_key_info_file', 'keyinfo', 'index.m3u8'];
   });
 
+  // fMP4, demuxed: master (index.m3u8) + video playlist + separate AUDIO rendition.
+  ff('fmp4-demuxed', () => ['-map', '0:v', '-map', '1:a', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
+    '-hls_segment_type', 'fmp4', '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', 'stream_%v/seg%d.m4s',
+    '-master_pl_name', 'index.m3u8', '-var_stream_map', 'v:0,agroup:aud a:0,agroup:aud,default:yes', 'stream_%v/media.m3u8']);
+
+  // Plain fragmented MP4 files (not HLS), one track each. Video uses absolute tfhd
+  // base_data_offset (ffmpeg default), audio uses default-base-is-moof.
+  ff('frag-files', () => {
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...SRC, '-t', String(seconds), ...ENC, '-map', '1:a',
+      '-movflags', 'empty_moov+default_base_moof', '-frag_duration', '2000000', 'audio.mp4'], { cwd: join(root, 'frag-files') });
+    writeFileSync(join(root, 'frag-files', 'index.m3u8'), '#EXTM3U\n'); // marks the fixture as generated
+    return ['-map', '0:v', '-an', '-movflags', 'frag_keyframe+empty_moov', 'video.mp4'];
+  });
+
   // fMP4, single file + EXT-X-BYTERANGE.
   ff('fmp4-byterange', () => ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
     '-hls_segment_type', 'fmp4', '-hls_flags', 'single_file', 'index.m3u8']);
