@@ -90,8 +90,10 @@ async function download(fixture, manifest = 'index.m3u8', variant) {
 
   const before = await ext.eval(async () => (await chrome.downloads.search({})).map((d) => d.id));
   const t0 = Date.now();
-  const r = await ext.eval((item, variantUri) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, variantUri }), items[0], variant);
+  const r = await ext.eval((item, variantUri, tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, variantUri, tabId }), items[0], variant, tabId);
   assert.ok(r.ok, r.error);
+  const jobState = async () => (await ext.eval((tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'jobs', tabId }), tabId)).data.find((j) => j.jobId === r.data.jobId)?.state;
+  assert.equal(await jobState(), 'running', `${fixture}: job registrato come in corso`);
 
   const dl = await ext.eval((before) => new Promise((res) => {
     const check = async () => {
@@ -102,6 +104,22 @@ async function download(fixture, manifest = 'index.m3u8', variant) {
     check();
   }), before);
   assert.equal(dl.state, 'complete', `${fixture}: download ${dl.state} ${dl.error ?? ''}`);
+  assert.equal(await jobState(), 'done', `${fixture}: job completato`);
+  // A popup opened after the fact (e.g. after switching tabs) must show the finished job.
+  const reopened = await browser.open(`chrome-extension://${extId}/src/popup.html?tabId=${tabId}`);
+  let ok = false;
+  for (let i = 0; i < 50 && !ok; i++) { ok = await reopened.eval(() => !!document.querySelector('#list li .ok')); if (!ok) await new Promise((res) => setTimeout(res, 100)); }
+  assert.ok(ok, `${fixture}: popup riaperto mostra il download completato`);
+  await reopened.close();
+  // From any other tab, the same job is listed under "downloads in other tabs".
+  const elsewhere = await browser.open(`chrome-extension://${extId}/src/popup.html?tabId=-1`);
+  let listed = false;
+  for (let i = 0; i < 50 && !listed; i++) {
+    listed = await elsewhere.eval((title) => [...document.querySelectorAll('#others li')].some((li) => li.querySelector('.title').textContent === title && li.querySelector('.ok')), fixture.replaceAll('/', ' ')); // file-name sanitizing
+    if (!listed) await new Promise((res) => setTimeout(res, 100));
+  }
+  assert.ok(listed, `${fixture}: visibile tra i download delle altre schede`);
+  await elsewhere.close();
   await page.close();
   return { file: dl.filename, ms: Date.now() - t0 };
 }

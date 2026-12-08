@@ -68,7 +68,7 @@ await ext.eval(() => { window.__p = { done: 0, total: 1, bytes: 0 }; chrome.runt
 const baselineRss = chromiumRssMb();
 console.log(`baseline RSS ${baselineRss.toFixed(0)} MB: ${chromiumRssMb(true)}`);
 const t0 = Date.now();
-const r = await ext.eval((item) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item }), items[0]);
+const r = await ext.eval((item, tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, tabId }), items[0], tabId);
 assert.ok(r.ok, r.error);
 const offscreen = await browser.attach('/src/offscreen.html');
 

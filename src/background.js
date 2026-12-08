@@ -29,7 +29,8 @@ function mutate(tabId, fn) {
   return writeChain;
 }
 const clearTab = (tabId) => chrome.storage.session.remove(k(tabId))
-  .then(() => chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {}));
+  .then(() => chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {}))
+  .then(() => updateJobs((all) => { for (const [id, j] of Object.entries(all)) if (j.tabId === tabId && j.state !== 'running') delete all[id]; }));
 
 chrome.action.setBadgeBackgroundColor({ color: '#e63946' });
 chrome.tabs.onRemoved.addListener(clearTab);
@@ -143,10 +144,37 @@ async function addHeaderRule(item, mediaUrls) {
 }
 
 // ---------- Jobs ----------
-const jobs = new Map(); // jobId -> { ruleId, filename }
+// jobId -> { tabId, url, variant, filename, ruleId, state: running|done|error, done, total, bytes, error }.
+// Kept in session storage so a reopened popup can show running downloads and so a service
+// worker restart doesn't lose the file name or the header rule to remove.
+const JOBS = 'jobs';
+const getJobs = async () => (await chrome.storage.session.get(JOBS))[JOBS] ?? {};
+let jobsChain = Promise.resolve();
+function updateJobs(fn) {
+  jobsChain = jobsChain.then(async () => {
+    const all = await getJobs();
+    const r = fn(all);
+    await chrome.storage.session.set({ [JOBS]: all });
+    return r;
+  });
+  return jobsChain;
+}
+const runningJobs = async () => Object.values(await getJobs()).filter((j) => j.state === 'running').length;
+// Progress arrives per segment: keep the latest in memory, persist at most twice a second.
+const progress = new Map();
+let progressTimer = null;
+function noteProgress(m) {
+  progress.set(m.jobId, m);
+  progressTimer ??= setTimeout(() => {
+    progressTimer = null;
+    const batch = [...progress.values()];
+    progress.clear();
+    updateJobs((all) => { for (const p of batch) if (all[p.jobId]?.state === 'running') Object.assign(all[p.jobId], { done: p.done, total: p.total, bytes: p.bytes }); });
+  }, 500);
+}
 const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'video';
 
-async function startDownload(item, variantUri) {
+async function startDownload(item, variantUri, tabId) {
   if (item.drm) throw new Error(t('drm'));
   const base = safeName(item.pageTitle);
 
@@ -163,17 +191,24 @@ async function startDownload(item, variantUri) {
     const variant = variantUri || item.variants?.[0]?.uri || (item.kind === 'hls' ? item.url : null);
     const hosts = item.kind === 'hls' && variant ? [item.url, variant] : [item.url];
     const ruleId = await addHeaderRule(item, hosts);
-    jobs.set(jobId, { ruleId, filename: base });
+    const label = [item.kind.toUpperCase(), item.variants?.find((v) => v.uri === variant)?.label].filter(Boolean).join(' · ');
+    await updateJobs((all) => { all[jobId] = { tabId, url: item.url, variant, label, filename: base, ruleId, state: 'running', done: 0, total: 0, bytes: 0, started: Date.now() }; });
     chrome.runtime.sendMessage({ to: 'offscreen', type: 'job-start', kind: item.kind, jobId, url: item.url, variantUri: variant });
     return { jobId };
   }
   throw new Error(t('unsupported'));
 }
 
-async function finishJob(jobId) {
-  const job = jobs.get(jobId);
+async function finishJob(jobId, state, error) {
+  const job = await updateJobs((all) => {
+    const j = all[jobId];
+    if (!j) return null;
+    // Cancelled jobs disappear; finished/failed ones stay visible until the tab is cleared.
+    if (state === 'cancelled') delete all[jobId];
+    else Object.assign(all[jobId], { state, error: error ?? null, ...(state === 'done' && { done: j.total }) });
+    return j;
+  });
   if (!job) return;
-  jobs.delete(jobId);
   await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [job.ruleId] }).catch(() => {});
   maybeCloseOffscreen();
 }
@@ -186,7 +221,7 @@ const setPending = (p) => chrome.storage.session.set({ [PENDING]: p });
 // Closing the offscreen doc revokes its blob URLs: wait for running jobs and in-flight copies.
 function maybeCloseOffscreen() {
   setTimeout(async () => {
-    if (jobs.size || Object.keys(await getPending()).length) return;
+    if ((await runningJobs()) || Object.keys(await getPending()).length) return;
     chrome.offscreen.closeDocument().catch(() => {});
   }, 60_000);
 }
@@ -203,16 +238,19 @@ chrome.downloads.onChanged.addListener(async (delta) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg.to === 'popup' && msg.type === 'progress') noteProgress(msg);
   if (msg.to !== 'background') return;
   (async () => {
     switch (msg.type) {
       case 'list': return (await getItems(msg.tabId)).filter((i) => !i.hidden);
-      case 'download': return startDownload(msg.item, msg.variantUri);
+      case 'download': return startDownload(msg.item, msg.variantUri, msg.tabId);
+      // tabId omitted: jobs of every tab (the popup shows other tabs' downloads too).
+      case 'jobs': return Object.entries(await getJobs()).filter(([, j]) => msg.tabId == null || j.tabId === msg.tabId).map(([jobId, j]) => ({ jobId, ...j }));
       case 'cancel':
         chrome.runtime.sendMessage({ to: 'offscreen', type: 'job-cancel', jobId: msg.jobId });
-        return finishJob(msg.jobId);
+        return finishJob(msg.jobId, 'cancelled');
       case 'job-done': {
-        const job = jobs.get(msg.jobId);
+        const job = (await getJobs())[msg.jobId];
         try {
           const id = await chrome.downloads.download({ url: msg.blobUrl, filename: `${job?.filename ?? 'video'}.${msg.ext}` });
           await setPending({ ...(await getPending()), [id]: msg.jobId });
@@ -227,9 +265,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
           chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId: msg.jobId }).catch(() => {});
           throw e;
         }
-        return finishJob(msg.jobId);
+        return finishJob(msg.jobId, 'done');
       }
-      case 'job-error': return finishJob(msg.jobId);
+      case 'job-error': return finishJob(msg.jobId, 'error', msg.error);
     }
   })().then((r) => reply({ ok: true, data: r }), (e) => reply({ ok: false, error: String(e.message || e) }));
   return true;

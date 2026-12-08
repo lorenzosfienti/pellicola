@@ -34,7 +34,42 @@ const items = res?.data ?? [];
 $('#count').textContent = items.length ? t('count', { n: items.length }) : '';
 $('#empty').textContent = t('empty');
 $('#empty').hidden = items.length > 0;
-for (const item of items) $('#list').append(render(item));
+const byUrl = new Map();
+for (const item of items) { const li = render(item); byUrl.set(item.url, li); $('#list').append(li); }
+
+// Downloads keep running while the popup is closed: restore their state on this tab's items,
+// and list the ones started from other tabs (or whose item is gone) in their own section.
+const others = [];
+for (const job of ((await send({ type: 'jobs' }))?.data ?? []).sort((a, b) => b.started - a.started)) {
+  const li = job.tabId === tabId ? byUrl.get(job.url) : null;
+  if (!li) { others.push(job); continue; }
+  const select = $('select', li);
+  if (select && job.variant) select.value = job.variant;
+  restore(li, job);
+}
+if (others.length) {
+  $('#others h2').textContent = t('otherTabs');
+  for (const job of others) $('#others ul').append(renderJob(job));
+  $('#others').hidden = false;
+  $('#empty').hidden = true;
+}
+
+function restore(li, job) {
+  if (job.state === 'running') { tracking(li, job.jobId); showProgress(li, job); }
+  else if (job.state === 'done') showDone(li);
+  else if (job.state === 'error') showError(li, job.error, $('.row button', li));
+}
+
+/** A job from another tab: title (click to switch to that tab), quality, live status. */
+function renderJob(job) {
+  const li = document.createElement('li');
+  li.innerHTML = '<div class="title"></div><div class="meta"></div><div class="row"></div><div class="status"></div>';
+  $('.title', li).textContent = job.filename;
+  $('.title', li).onclick = () => chrome.tabs.update(job.tabId, { active: true }).then(() => window.close(), () => {});
+  $('.meta', li).textContent = job.label ?? '';
+  restore(li, job);
+  return li;
+}
 
 function render(item) {
   const li = document.createElement('li');
@@ -59,19 +94,48 @@ function render(item) {
   btn.disabled = !!blocked;
   btn.onclick = async () => {
     btn.disabled = true;
-    const r = await send({ type: 'download', item, variantUri: select?.value });
+    const r = await send({ type: 'download', item, variantUri: select?.value, tabId });
     if (!r.ok) return showError(li, r.error, btn);
     if (r.data.direct) return ($('.status', li).textContent = t('started'));
-    rows.set(r.data.jobId, li);
-    const cancel = document.createElement('button');
-    cancel.className = 'ghost';
-    cancel.textContent = t('cancel');
-    cancel.onclick = () => send({ type: 'cancel', jobId: r.data.jobId });
-    row.append(cancel);
-    $('.status', li).innerHTML = '<progress value="0" max="1"></progress><div class="pct"></div>';
+    tracking(li, r.data.jobId);
   };
   row.append(btn);
   return li;
+}
+
+/** Running job UI: disabled Download, Cancel button, progress bar. */
+function tracking(li, jobId) {
+  rows.set(jobId, li);
+  const start = $('.row button', li);
+  if (start) start.disabled = true;
+  const cancel = document.createElement('button');
+  cancel.className = 'ghost';
+  cancel.textContent = t('cancel');
+  cancel.onclick = async () => {
+    await send({ type: 'cancel', jobId });
+    rows.delete(jobId);
+    cancel.remove();
+    $('.status', li).textContent = t('cancelled');
+    if (start) start.disabled = false;
+  };
+  $('.row', li).append(cancel);
+  $('.status', li).innerHTML = '<progress value="0" max="1"></progress><div class="pct"></div>';
+}
+
+function showProgress(li, { done, total, bytes }) {
+  if (!total) return;
+  const p = $('progress', li);
+  if (p) { p.max = total; p.value = done; }
+  const pct = $('.pct', li);
+  if (pct) pct.textContent = `${Math.floor((done / total) * 100)}% · ${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+function showDone(li) {
+  $('.status', li).innerHTML = '';
+  $('.status', li).append(Object.assign(document.createElement('span'), { className: 'ok', textContent: t('done') }));
+  $('button.ghost', li)?.remove();
+  const start = $('.row button', li);
+  if (start) start.disabled = true;
 }
 
 function showError(li, error, btn) {
@@ -87,16 +151,9 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.to !== 'popup') return;
   const li = rows.get(msg.jobId);
   if (!li) return;
-  if (msg.type === 'progress') {
-    const p = $('progress', li);
-    if (p) { p.max = msg.total; p.value = msg.done; }
-    const pct = $('.pct', li);
-    if (pct) pct.textContent = `${Math.floor((msg.done / msg.total) * 100)}% · ${(msg.bytes / 1048576).toFixed(1)} MB`;
-  } else if (msg.type === 'done') {
-    $('.status', li).innerHTML = '';
-    $('.status', li).append(Object.assign(document.createElement('span'), { className: 'ok', textContent: t('done') }));
-    $('button.ghost', li)?.remove();
-  } else if (msg.type === 'error') {
+  if (msg.type === 'progress') showProgress(li, msg);
+  else if (msg.type === 'done') showDone(li);
+  else if (msg.type === 'error') {
     showError(li, msg.error);
     $('button.ghost', li)?.remove();
   }

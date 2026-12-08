@@ -31,6 +31,7 @@ const M = {
     separateAudio: 'separate audio',
     qualities: '{n} qualities',
     audioOnly: 'audio only',
+    otherTabs: 'Downloads in other tabs',
   },
   it: {
     drm: 'Contenuto protetto da DRM: non supportato.',
@@ -61,6 +62,7 @@ const M = {
     separateAudio: 'audio separato',
     qualities: '{n} qualità',
     audioOnly: 'solo audio',
+    otherTabs: 'Download in altre schede',
   },
 };
 

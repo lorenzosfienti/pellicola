@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+### Added
+- Popup: "Downloads in other tabs" section with progress, Cancel and final state of downloads started elsewhere; click a title to switch to its tab.
+### Fixed
+- Reopening the popup (e.g. after switching tabs) showed a running download as not started, with no progress, inviting a duplicate download. Job state (progress, done, error) now lives in the background and the popup restores it.
+- Job bookkeeping (file name, header rule to remove) was kept only in service-worker memory and was lost if Chrome restarted the worker mid-download; it is now in session storage.
+- E2E: checks job state, the reopened popup and the other-tabs section.
+
 ## [0.8.1] - 2026-12-08
 ### Fixed
 - Test/screenshot scripts: the CDP launcher now kills Chromium and deletes its temporary profile on any exit (error, Ctrl-C), not only on a clean `close()`. Failed runs used to leave headless browsers running and their profiles in the temp folder.
