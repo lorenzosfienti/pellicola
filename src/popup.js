@@ -56,6 +56,7 @@ if (others.length) {
 
 function restore(li, job) {
   if (job.state === 'running') { tracking(li, job.jobId); showProgress(li, job); }
+  else if (job.state === 'saving') { rows.set(job.jobId, li); showSaving(li); }
   else if (job.state === 'done') showDone(li);
   else if (job.state === 'error') showError(li, job.error, $('.row button', li));
 }
@@ -130,6 +131,14 @@ function showProgress(li, { done, total, bytes }) {
   if (pct) pct.textContent = `${Math.floor((done / total) * 100)}% · ${(bytes / 1048576).toFixed(1)} MB`;
 }
 
+/** OPFS file complete, Chrome is writing it to disk: not done until the save succeeds. */
+function showSaving(li) {
+  $('button.ghost', li)?.remove();
+  const start = $('.row button', li);
+  if (start) start.disabled = true;
+  $('.status', li).textContent = t('saving');
+}
+
 function showDone(li) {
   $('.status', li).innerHTML = '';
   $('.status', li).append(Object.assign(document.createElement('span'), { className: 'ok', textContent: t('done') }));
@@ -152,6 +161,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   const li = rows.get(msg.jobId);
   if (!li) return;
   if (msg.type === 'progress') showProgress(li, msg);
+  else if (msg.type === 'saving') showSaving(li);
   else if (msg.type === 'done') showDone(li);
   else if (msg.type === 'error') {
     showError(li, msg.error);

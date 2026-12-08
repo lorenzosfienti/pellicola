@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-08
+### Fixed
+- A failed final save was shown as a saved MP4. The job was marked "Done" as soon as the OPFS file was handed to `chrome.downloads`, before Chrome wrote it to disk: a rejected, cancelled or failed save (e.g. disk full) still read "Done ✓". Jobs now go through a "Saving file…" state and become done only when the download completes; an interrupted save is an error with Chrome's reason, and the OPFS file is still released.
+- Tests: E2E case where the final save is rejected; checks the job state, the open popup and a reopened one.
+
 ## [0.9.1] - 2026-12-08
 ### Fixed
 - No audio in QuickTime/Safari (AVFoundation) and VLC for HLS downloads with TS segments. mux.js writes `0xffffffff` as the `mdhd` duration; AVFoundation added it to the fragments (e.g. a 2h52m film read as 27.7 h, audio shifted by ~24.8 h). The merger now writes 0, as required for fragmented MP4. Affected every TS download since 0.3.0. VLC 3 played no audio either; ffmpeg and Chrome were unaffected.

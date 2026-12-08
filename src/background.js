@@ -30,7 +30,7 @@ function mutate(tabId, fn) {
 }
 const clearTab = (tabId) => chrome.storage.session.remove(k(tabId))
   .then(() => chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {}))
-  .then(() => updateJobs((all) => { for (const [id, j] of Object.entries(all)) if (j.tabId === tabId && j.state !== 'running') delete all[id]; }));
+  .then(() => updateJobs((all) => { for (const [id, j] of Object.entries(all)) if (j.tabId === tabId && !ACTIVE.includes(j.state)) delete all[id]; }));
 
 chrome.action.setBadgeBackgroundColor({ color: '#e63946' });
 chrome.tabs.onRemoved.addListener(clearTab);
@@ -144,10 +144,14 @@ async function addHeaderRule(item, mediaUrls) {
 }
 
 // ---------- Jobs ----------
-// jobId -> { tabId, url, variant, filename, ruleId, state: running|done|error, done, total, bytes, error }.
+// jobId -> { tabId, url, variant, filename, ruleId, state: running|saving|done|error, done, total, bytes, error }.
+// saving: the MP4 is complete in OPFS and chrome.downloads is copying it to disk. Only a
+// "complete" download makes the job done; an interrupted one (rejected, cancelled, disk full)
+// is an error, never a saved file.
 // Kept in session storage so a reopened popup can show running downloads and so a service
 // worker restart doesn't lose the file name or the header rule to remove.
 const JOBS = 'jobs';
+const ACTIVE = ['running', 'saving'];
 const getJobs = async () => (await chrome.storage.session.get(JOBS))[JOBS] ?? {};
 let jobsChain = Promise.resolve();
 function updateJobs(fn) {
@@ -226,15 +230,32 @@ function maybeCloseOffscreen() {
   }, 60_000);
 }
 
-chrome.downloads.onChanged.addListener(async (delta) => {
-  if (!delta.state || delta.state.current === 'in_progress') return;
-  const pending = await getPending();
-  const jobId = pending[delta.id];
+const toPopup = (m) => chrome.runtime.sendMessage({ to: 'popup', ...m }).catch(() => {});
+
+/** End of the OPFS -> disk hand-off. The pending entry makes it run once per download. */
+async function settleSave(downloadId, state, reason) {
+  const { [downloadId]: jobId, ...rest } = await getPending();
   if (!jobId) return;
-  delete pending[delta.id];
-  await setPending(pending);
+  await setPending(rest);
   chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId }).catch(() => {});
+  await saveEnded(jobId, state, reason);
+}
+
+async function saveEnded(jobId, state, reason) {
+  if (state === 'complete') {
+    await finishJob(jobId, 'done');
+    toPopup({ type: 'done', jobId });
+  } else {
+    const error = t('saveFailed', { reason: reason || state });
+    await finishJob(jobId, 'error', error);
+    toPopup({ type: 'error', jobId, error });
+  }
   maybeCloseOffscreen();
+}
+
+chrome.downloads.onChanged.addListener((delta) => {
+  if (!delta.state || delta.state.current === 'in_progress') return;
+  settleSave(delta.id, delta.state.current, delta.error?.current);
 });
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
@@ -251,21 +272,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return finishJob(msg.jobId, 'cancelled');
       case 'job-done': {
         const job = (await getJobs())[msg.jobId];
+        await updateJobs((all) => { if (all[msg.jobId]) Object.assign(all[msg.jobId], { state: 'saving', done: all[msg.jobId].total }); });
+        toPopup({ type: 'saving', jobId: msg.jobId });
+        let id;
         try {
-          const id = await chrome.downloads.download({ url: msg.blobUrl, filename: `${job?.filename ?? 'video'}.${msg.ext}` });
-          await setPending({ ...(await getPending()), [id]: msg.jobId });
-          // Tiny files may finish before the pending entry exists: settle them here.
-          const [d] = await chrome.downloads.search({ id });
-          if (d && d.state !== 'in_progress') {
-            const { [id]: _, ...rest } = await getPending();
-            await setPending(rest);
-            chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId: msg.jobId }).catch(() => {});
-          }
+          id = await chrome.downloads.download({ url: msg.blobUrl, filename: `${job?.filename ?? 'video'}.${msg.ext}` });
         } catch (e) {
           chrome.runtime.sendMessage({ to: 'offscreen', type: 'release', jobId: msg.jobId }).catch(() => {});
-          throw e;
+          return saveEnded(msg.jobId, 'interrupted', String(e.message || e));
         }
-        return finishJob(msg.jobId, 'done');
+        await setPending({ ...(await getPending()), [id]: msg.jobId });
+        // Tiny files may finish before the pending entry exists: settle them here.
+        const [d] = await chrome.downloads.search({ id });
+        if (d && d.state !== 'in_progress') await settleSave(id, d.state, d.error);
+        return;
       }
       case 'job-error': return finishJob(msg.jobId, 'error', msg.error);
     }

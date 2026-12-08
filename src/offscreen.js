@@ -148,8 +148,8 @@ async function runJob(jobId, kind, url, variantUri) {
     const file = await out.file();
     const blobUrl = URL.createObjectURL(file.slice(0, file.size, 'video/mp4'));
     blobUrls.set(jobId, blobUrl);
+    // Not "done" yet: the background reports it once chrome.downloads has saved the file.
     emit({ type: 'job-done', jobId, blobUrl, ext: 'mp4' });
-    toPopup({ type: 'done', jobId });
   } catch (e) {
     const error = ac.userCancelled ? t('cancelled') : String(e.message || e);
     ac.abort(); // stop the other input's pool

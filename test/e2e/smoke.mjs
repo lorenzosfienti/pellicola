@@ -58,7 +58,8 @@ const browser = await launch({ extension: process.env.EXTENSION_DIR || ROOT, dow
 const extId = await browser.extensionId('/src/background.js');
 const ext = await browser.open(`chrome-extension://${extId}/src/popup.html`);
 
-async function download(fixture, manifest = 'index.m3u8', variant) {
+/** Opens the fixture page and waits until the extension detected its single media item. */
+async function detect(fixture, manifest) {
   const page = await browser.open(`${base}/page.html?t=${fixture}&src=/${fixture}/${manifest}`);
   let tabId;
   for (let i = 0; i < 50 && !tabId; i++) {
@@ -76,6 +77,18 @@ async function download(fixture, manifest = 'index.m3u8', variant) {
     await new Promise((r) => setTimeout(r, 100));
   }
   assert.equal(items.length, 1, `${fixture}: media rilevato`);
+  return { page, tabId, items };
+}
+
+const startJob = async (item, variantUri, tabId) => {
+  const r = await ext.eval((item, variantUri, tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, variantUri, tabId }), item, variantUri, tabId);
+  assert.ok(r.ok, r.error);
+  return r.data.jobId;
+};
+const getJob = async (tabId, jobId) => (await ext.eval((tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'jobs', tabId }), tabId)).data.find((j) => j.jobId === jobId);
+
+async function download(fixture, manifest = 'index.m3u8', variant) {
+  const { page, tabId, items } = await detect(fixture, manifest);
 
   // The real popup must render the detected item (catches top-level init errors in popup.js).
   const pop = await browser.open(`chrome-extension://${extId}/src/popup.html?tabId=${tabId}`);
@@ -90,9 +103,8 @@ async function download(fixture, manifest = 'index.m3u8', variant) {
 
   const before = await ext.eval(async () => (await chrome.downloads.search({})).map((d) => d.id));
   const t0 = Date.now();
-  const r = await ext.eval((item, variantUri, tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'download', item, variantUri, tabId }), items[0], variant, tabId);
-  assert.ok(r.ok, r.error);
-  const jobState = async () => (await ext.eval((tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'jobs', tabId }), tabId)).data.find((j) => j.jobId === r.data.jobId)?.state;
+  const jobId = await startJob(items[0], variant, tabId);
+  const jobState = async () => (await getJob(tabId, jobId))?.state;
   assert.equal(await jobState(), 'running', `${fixture}: job registrato come in corso`);
 
   const dl = await ext.eval((before) => new Promise((res) => {
@@ -144,6 +156,36 @@ for (const [fixture, variant, h] of [['dash-number', '1', 180], ['dash-timeline'
   const delta = rawDelta(await dashLocalInputs(join(FIX, fixture, 'index.mpd'), variant), join(FIX, 'merged'));
   check(`${fixture} (${ms} ms)`, file, SECONDS, undefined, { delta });
   assert.equal(height(file), h, `${fixture}: altezza`);
+}
+
+// The OPFS -> disk hand-off can fail (save rejected, disk full): the job must end as an error,
+// never as a saved MP4, and the OPFS file must still be released.
+{
+  const { page, tabId, items } = await detect('ts-aes', 'index.m3u8');
+  await ext.eval(() => { globalThis.rejectNext = (d) => { chrome.downloads.onCreated.removeListener(rejectNext); chrome.downloads.cancel(d.id); }; chrome.downloads.onCreated.addListener(rejectNext); });
+  const pop = await browser.open(`chrome-extension://${extId}/src/popup.html?tabId=${tabId}`);
+  for (let i = 0; i < 50 && !(await pop.eval(() => !!document.querySelector('#list li button'))); i++) await new Promise((r) => setTimeout(r, 100));
+  await pop.eval(() => document.querySelector('#list li .row button').click());
+  let job;
+  for (let i = 0; i < 300; i++) {
+    job = (await ext.eval((tabId) => chrome.runtime.sendMessage({ to: 'background', type: 'jobs', tabId }), tabId)).data[0];
+    if (job && !['running', 'saving'].includes(job.state)) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(job?.state, 'error', `salvataggio rifiutato: stato ${job?.state}`);
+  assert.match(job.error, /USER_CANCELED/, 'salvataggio rifiutato: motivo');
+  // The open popup (live message) and a reopened one (stored state) both show the failure.
+  for (const p of [pop, await browser.open(`chrome-extension://${extId}/src/popup.html?tabId=${tabId}`)]) {
+    let shown = null;
+    for (let i = 0; i < 50 && !shown; i++) {
+      shown = await p.eval(() => { const li = document.querySelector('#list li'); return li.querySelector('.err') ? 'err' : li.querySelector('.ok') ? 'ok' : null; });
+      if (!shown) await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(shown, 'err', 'salvataggio rifiutato: il popup non mostra "Completato"');
+    await p.close();
+  }
+  await page.close();
+  console.log('ok salvataggio rifiutato -> errore, non completato');
 }
 
 // OPFS must be empty once downloads completed and were released.
