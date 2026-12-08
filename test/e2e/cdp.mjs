@@ -1,6 +1,6 @@
 // Minimal Chrome DevTools Protocol client over Node's built-in WebSocket.
 import { spawn } from 'node:child_process';
-import { readFileSync, mkdirSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, writeFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
@@ -30,17 +30,24 @@ export async function launch({ extension, downloadPath = tmpdir(), lang = null }
   const proc = spawn(findChromium(), [
     '--headless=new', `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
-    // UI language (chrome.i18n.getUILanguage): --lang on Linux/Windows, AppleLanguages on macOS.
+    // UI language for chrome.i18n.getUILanguage().
     ...(lang ? [`--lang=${lang}`] : []),
     'about:blank',
   ], { stdio: 'ignore' });
+  // Never leave the browser or its profile behind, even if the script throws or is interrupted.
+  const cleanup = () => {
+    try { proc.kill('SIGKILL'); } catch {}
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+  };
+  process.once('exit', cleanup);
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(130));
   let active;
   for (let i = 0; i < 100 && !active; i++) {
     try { active = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n'); } catch { await sleep(100); }
   }
-  if (!active) throw new Error('Chromium non avviato');
+  if (!active) { cleanup(); throw new Error('Chromium non avviato'); }
   const cdp = await connect(`ws://127.0.0.1:${active[0]}${active[1]}`);
-  cdp.close = () => { cdp.ws.close(); proc.kill(); };
+  cdp.close = () => { cdp.ws.close(); cleanup(); process.off('exit', cleanup); };
   cdp.pid = proc.pid;
   return cdp;
 }

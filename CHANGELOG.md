@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-08
+### Fixed
+- Test/screenshot scripts: the CDP launcher now kills Chromium and deletes its temporary profile on any exit (error, Ctrl-C), not only on a clean `close()`. Failed runs used to leave headless browsers running and their profiles in the temp folder.
+
 ## [0.8.0] - 2026-12-08
 ### Added
 - English UI (default) with Italian translation: `_locales/{en,it}` for name/description, `src/i18n.js` for popup and error messages (follows Chrome's UI language; `?lang=` override on extension pages).
