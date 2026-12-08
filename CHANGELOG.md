@@ -4,7 +4,7 @@
 
 ## [0.9.1] - 2026-12-08
 ### Fixed
-- No audio in QuickTime/Safari (AVFoundation) for HLS downloads with TS segments. mux.js writes `0xffffffff` as the `mdhd` duration; AVFoundation added it to the fragments (e.g. a 2h52m film read as 27.7 h, audio shifted by ~24.8 h). The merger now writes 0, as required for fragmented MP4. Affected every TS download since 0.3.0. ffmpeg/VLC/Chrome were unaffected.
+- No audio in QuickTime/Safari (AVFoundation) and VLC for HLS downloads with TS segments. mux.js writes `0xffffffff` as the `mdhd` duration; AVFoundation added it to the fragments (e.g. a 2h52m film read as 27.7 h, audio shifted by ~24.8 h). The merger now writes 0, as required for fragmented MP4. Affected every TS download since 0.3.0. VLC 3 played no audio either; ffmpeg and Chrome were unaffected.
 - Tests: every output is checked for `mdhd` duration 0 (fails on the previous code).
 
 ## [0.9.0] - 2026-12-08
