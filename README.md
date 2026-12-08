@@ -32,7 +32,7 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 - `src/popup.*` — UI; `src/i18n.js` + `_locales/` — English (default) and Italian
 - `store/` — Chrome Web Store assets and texts ([LISTING.md](store/LISTING.md)); regenerate with `scripts/render-assets.mjs` and `scripts/screenshots.mjs`
 
-## Known limits (v0.9.0)
+## Known limits (v0.9.1)
 HLS TS needs H.264 + AAC (HEVC, AC-3, MP3 in TS are refused with a clear message). Codec or resolution changes mid-stream are refused. DASH: MP4 only (no WebM), no remote (xlink) periods. No live, no DRM (by design), YouTube blocked (store policy). Segments stream to disk (OPFS): RAM stays bounded regardless of length.
 
 ## Third-party code

@@ -3,7 +3,8 @@ import { FragmentMerger, loadInits, segmentSink } from '../src/pipeline.js';
 import { parsePlaylist, pickAudio } from '../src/m3u8.js';
 import { parseMpd, dashInputs } from '../src/mpd.js';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, openSync, writeSync, closeSync, writeFileSync } from 'node:fs';
+import { boxes, child, children, allChildren } from '../src/mp4/box.js';
+import { readFileSync, openSync, writeSync, closeSync, writeFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
@@ -86,6 +87,7 @@ export function check(name, file, seconds, codecs = ['aac', 'h264'], { source, d
   const dur = +p.format.duration;
   assert.ok(Math.abs(dur - seconds) <= 0.1, `${name}: durata ${dur}`);
   assert.equal(p.decodeErrors, '', `${name}: errori di decodifica`);
+  checkHeader(name, file);
   const starts = p.streams.map((s) => +s.start_time);
   let sync = '';
   if (source || delta != null) {
@@ -119,4 +121,21 @@ export async function dashLocalInputs(path, videoId = null) {
   const inputs = await dashInputs(model, videoId, async (uri, range) => readUri(uri, range));
   for (const pl of inputs) for (const s of pl.segments) { s.data = readUri(s.uri, s.range); s.map.data ??= readUri(s.map.uri, s.map.range); }
   return inputs;
+}
+
+/** Header durations as strict players (AVFoundation) read them: mdhd must be 0 in a fragmented file. */
+export function checkHeader(name, file) {
+  const fd = openSync(file, 'r');
+  const head = Buffer.alloc(1 << 16);
+  readSync(fd, head, 0, head.length, 0);
+  closeSync(fd);
+  let moov;
+  for (const b of boxes(new Uint8Array(head.buffer, head.byteOffset, head.length))) if (b.type === 'moov') { moov = b; break; } // stop before mdat runs past the read
+  assert.ok(moov, `${name}: moov in testa`);
+  for (const trak of allChildren(moov, 'trak')) {
+    const mdhd = child(child(trak, 'mdia'), 'mdhd').payload;
+    const dv = new DataView(mdhd.buffer, mdhd.byteOffset, mdhd.length);
+    const dur = mdhd[0] === 1 ? Number(dv.getBigUint64(24)) : dv.getUint32(16);
+    assert.equal(dur, 0, `${name}: durata mdhd ${dur} (deve essere 0 in un MP4 frammentato)`);
+  }
 }

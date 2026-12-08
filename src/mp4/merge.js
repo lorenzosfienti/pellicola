@@ -123,9 +123,21 @@ function buildTrak(track) {
         fields([['u64', 0], ['u64', 0], ['u32', track.outId], ['u32', 0], ['u64', 0]]), track.tkhd.tail);
     }
     if (c.type === 'edts') return rebuildEdts(c, track.movieTimescale);
+    if (c.type === 'mdia') return box('mdia', ...children(c).map((m) => (m.type === 'mdhd' ? zeroMdhdDuration(m) : m.bytes)));
     return c.bytes;
   });
   return box('trak', ...kids);
+}
+
+// In a fragmented file mdhd covers only the (empty) moov sample tables: its duration must be 0.
+// mux.js writes 0xffffffff there; AVFoundation (QuickTime, Safari) adds it to the fragments,
+// e.g. +24.8 h of silence before the audio, and players lose the audio track.
+function zeroMdhdDuration(m) {
+  const p = m.payload.slice();
+  const v1 = versionFlags(p).version === 1;
+  const at = v1 ? 4 + 8 + 8 + 4 : 4 + 4 + 4 + 4;
+  p.fill(0, at, at + (v1 ? 8 : 4));
+  return box('mdhd', p);
 }
 
 function buildInit(tracks) {
