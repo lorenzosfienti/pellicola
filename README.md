@@ -2,6 +2,11 @@
 
 Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video/audio (MP4, HLS) on the current page and saves it as a single file — no companion app, no account.
 
+## Scope
+- **No DRM circumvention, ever.** Widevine/PlayReady/FairPlay/SAMPLE-AES content is detected and refused.
+- **No YouTube** (`youtube.com`, `googlevideo.com`, `youtube-nocookie.com` are hard-blocked, per Chrome Web Store policy).
+- Only download content you have the rights to. You are responsible for how you use this tool.
+
 ## Run
 1. `chrome://extensions` → Developer mode → **Load unpacked** → this folder.
 2. Open a page with a video, start playback, click the toolbar icon.
@@ -20,3 +25,9 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 
 ## Known limits (v0.2.0)
 TS-based HLS is saved as `.ts` (plays in VLC/IINA; remux to MP4 coming). No DASH download, no demuxed audio, no live, no DRM (by design), YouTube blocked (store policy). Segments stream to disk (OPFS): RAM stays bounded regardless of length.
+
+## Contributing
+Issues and PRs welcome. Runtime dependencies must be MIT/BSD/Apache-2.0; PRs adding DRM circumvention or lifting the YouTube block will be closed.
+
+## License
+[MIT](LICENSE)

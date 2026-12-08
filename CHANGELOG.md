@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-08
+### Changed
+- Open source under the MIT license: added LICENSE, scope/usage policy and contributing notes in README.
+
 ## [0.2.0] - 2026-12-08
 ### Added
 - Adaptive download pool: concurrency 6→12 by throughput hill-climbing, in-order output with bounded reorder buffer (64 MB), retry with exponential backoff + jitter (no retry on 4xx except 408/429). Logs MB/s, total time, peak concurrency.
