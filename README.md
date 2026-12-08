@@ -7,9 +7,16 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 - **No YouTube** (`youtube.com`, `googlevideo.com`, `youtube-nocookie.com` are hard-blocked, per Chrome Web Store policy).
 - Only download content you have the rights to. You are responsible for how you use this tool.
 
-## Run
-1. `chrome://extensions` → Developer mode → **Load unpacked** → this folder.
-2. Open a page with a video, start playback, click the toolbar icon.
+## Install (beta)
+The Chrome Web Store version is in review. Until then:
+1. Download `pellicola-<version>.zip` from the [latest release](https://github.com/lorenzosfienti/pellicola/releases/latest) and unzip it into a folder you'll keep (Chrome loads it from there).
+2. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and pick the unzipped folder.
+3. Pin Pellicola from the puzzle icon, open a page with a video, start playback, click the icon.
+
+Updates aren't automatic: unzip the new release over the same folder and press ↻ on `chrome://extensions`. Once the store version is out, remove this copy and install that one (it updates itself). Works on Chrome and Edge (`edge://extensions`).
+
+## Run from source
+`chrome://extensions` → Developer mode → **Load unpacked** → this repository's folder.
 
 ## Test
 - `npm test` (Node ≥ 20) — HLS parser, IV derivation, AES-128, DRM/fMP4/BYTERANGE; fetch pool (ordering, retry, abort, bounded buffer, detached buffers, adaptive concurrency); signed-URL refresh and global limiter; fMP4 merger on ffmpeg-generated inputs (demuxed HLS, BYTERANGE, absolute `base_data_offset`, backpressure, DRM refusal), checked with `ffprobe` + full decode; TS remux (B-frames, demuxed audio, AES-128, HEVC/AC-3 refusal, discontinuities, format-change refusal); DASH (all segment addressing modes, quality choice, multi-period, DRM refusal). A/V sync is checked against the source's own video–audio offset (±2 ms; for DASH, against each raw track's own start). Skipped without ffmpeg.
