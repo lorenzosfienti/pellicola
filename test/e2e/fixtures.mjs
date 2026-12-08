@@ -153,3 +153,21 @@ export function makeFixtures(root, seconds = 20) {
   ff('fmp4-byterange', () => ['-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'vod',
     '-hls_segment_type', 'fmp4', '-hls_flags', 'single_file', 'index.m3u8']);
 }
+
+/**
+ * Long HLS for the memory test: TS, video + separate audio rendition, ~1 Mbit/s video
+ * (noise keeps the bitrate up), 6 s segments. 2 h ≈ 0.9 GB. Generated once, cached.
+ */
+export function makeLongFixture(root, seconds = 7200) {
+  const out = join(root, `long-${seconds}`);
+  if (existsSync(join(out, 'index.m3u8'))) return out;
+  mkdirSync(out, { recursive: true });
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=10,noise=alls=30:allf=t', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-t', String(seconds), '-map', '0:v', '-map', '1:a',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '60', '-pix_fmt', 'yuv420p', '-b:v', '1M', '-maxrate', '1M', '-bufsize', '2M',
+    '-c:a', 'aac', '-b:a', '64k',
+    '-f', 'hls', '-hls_time', '6', '-hls_playlist_type', 'vod', '-hls_segment_filename', 'stream_%v/seg%d.ts',
+    '-master_pl_name', 'index.m3u8', '-var_stream_map', 'v:0,agroup:aud a:0,agroup:aud,default:yes', 'stream_%v/media.m3u8'], { cwd: out });
+  return out;
+}

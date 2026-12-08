@@ -53,7 +53,8 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 const downloadPath = await mkdtemp(join(tmpdir(), 'pellicola-dl-'));
-const browser = await launch({ extension: ROOT, downloadPath });
+// EXTENSION_DIR: test an unpacked store build (npm run package) instead of the working tree.
+const browser = await launch({ extension: process.env.EXTENSION_DIR || ROOT, downloadPath });
 const extId = await browser.extensionId('/src/background.js');
 const ext = await browser.open(`chrome-extension://${extId}/src/popup.html`);
 

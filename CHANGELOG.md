@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-08
+### Added
+- `npm run test:long`: 2-hour HLS (TS, separate audio, ~0.9 GB) through the real extension in Chromium. Samples the offscreen JS heap and every Chromium process's RSS; asserts no growth between early and late download (heap < 64 MB, RSS < 200 MB) and a bounded working set (< 768 MB over baseline), plus duration, clean full decode and A/V sync. Measured: 918 MB at ~280 MB/s, heap 3→7 MB, RSS +610 MB over baseline, flat.
+- `npm run package`: store-ready zip (manifest, icons, `src/`, LICENSE, THIRD_PARTY_LICENSES.md), checks manifest/package versions match. E2E can run against the unpacked zip (`EXTENSION_DIR`).
+
 ## [0.6.0] - 2026-12-08
 ### Added
 - Expiring signed URLs: on 401/403/410 the playlist/MPD is reloaded once (shared by concurrent failures, max 5 per input), the same variant is re-selected (by bandwidth/resolution for HLS, Representation id for DASH) and segments are remapped.

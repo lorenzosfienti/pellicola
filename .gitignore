@@ -5,3 +5,4 @@
 node_modules/
 PRD.md
 test/fixtures/out/
+dist/

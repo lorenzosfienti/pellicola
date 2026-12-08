@@ -38,6 +38,7 @@ export async function launch({ extension, downloadPath }) {
   if (!active) throw new Error('Chromium non avviato');
   const cdp = await connect(`ws://127.0.0.1:${active[0]}${active[1]}`);
   cdp.close = () => { cdp.ws.close(); proc.kill(); };
+  cdp.pid = proc.pid;
   return cdp;
 }
 
@@ -75,6 +76,17 @@ async function connect(url) {
           return r.result.value;
         },
       };
+    },
+    /** Attach to an existing target whose URL ends with `suffix` (e.g. the offscreen document). */
+    async attach(suffix, timeout = 10_000) {
+      for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) {
+        const { targetInfos } = await send('Target.getTargets');
+        const t = targetInfos.find((x) => x.url.endsWith(suffix));
+        if (!t) continue;
+        const { sessionId } = await send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+        return { send: (method, params) => send(method, params, sessionId) };
+      }
+      throw new Error(`Target ${suffix} non trovato`);
     },
     async extensionId(scriptSuffix, timeout = 10_000) {
       for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) {

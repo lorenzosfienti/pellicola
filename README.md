@@ -13,7 +13,8 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 
 ## Test
 - `npm test` (Node ≥ 20) — HLS parser, IV derivation, AES-128, DRM/fMP4/BYTERANGE; fetch pool (ordering, retry, abort, bounded buffer, detached buffers, adaptive concurrency); signed-URL refresh and global limiter; fMP4 merger on ffmpeg-generated inputs (demuxed HLS, BYTERANGE, absolute `base_data_offset`, backpressure, DRM refusal), checked with `ffprobe` + full decode; TS remux (B-frames, demuxed audio, AES-128, HEVC/AC-3 refusal, discontinuities, format-change refusal); DASH (all segment addressing modes, quality choice, multi-period, DRM refusal). A/V sync is checked against the source's own video–audio offset (±2 ms; for DASH, against each raw track's own start). Skipped without ffmpeg.
-- `npm run test:e2e` — real Chromium with the extension loaded (raw CDP, no Playwright): HLS fixtures generated with the `ffmpeg` CLI (HLS: TS + AES-128, TS with separate audio, fMP4 + BYTERANGE, fMP4 with separate audio; DASH: $Number$ with quality choice, $Time$ timeline, SegmentBase/sidx over Range requests, two periods; HLS with expiring signed URLs), output checked with `ffprobe`, OPFS cleanup verified. Needs `ffmpeg`/`ffprobe` and Chromium (`CHROMIUM=/path`, or the Playwright cache).
+- `npm run test:e2e` — real Chromium with the extension loaded (raw CDP, no Playwright): HLS fixtures generated with the `ffmpeg` CLI (HLS: TS + AES-128, TS with separate audio, fMP4 + BYTERANGE, fMP4 with separate audio; DASH: $Number$ with quality choice, $Time$ timeline, SegmentBase/sidx over Range requests, two periods; HLS with expiring signed URLs), output checked with `ffprobe`, OPFS cleanup verified. Needs `ffmpeg`/`ffprobe` and Chromium (`CHROMIUM=/path`, or the Playwright cache). `EXTENSION_DIR=/path` runs it against an unpacked store build.
+- `npm run test:long` — 2 h HLS (~0.9 GB) through the real extension; asserts the offscreen heap and Chromium RSS stay flat and bounded, plus duration/decode/A/V sync. `LONG_SECONDS=600` for a quick run.
 
 ## Layout
 - `src/background.js` — detection (webRequest), per-tab store, DNR header rules, job orchestration
@@ -30,11 +31,14 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 - `src/mp4/` — ISO-BMFF box reader/writer and streaming fMP4 merger (video + audio → one MP4, track IDs remapped, timestamps rebased, `mfra` index)
 - `src/popup.*` — UI
 
-## Known limits (v0.6.0)
+## Known limits (v0.7.0)
 HLS TS needs H.264 + AAC (HEVC, AC-3, MP3 in TS are refused with a clear message). Codec or resolution changes mid-stream are refused. DASH: MP4 only (no WebM), no remote (xlink) periods. No live, no DRM (by design), YouTube blocked (store policy). Segments stream to disk (OPFS): RAM stays bounded regardless of length.
 
 ## Third-party code
 See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Runtime dependencies must be MIT/BSD/Apache-2.0.
+
+## Release
+`npm run package` → `dist/pellicola-<version>.zip` (manifest, icons, `src/`, licenses), ready for the Chrome Web Store / Edge Add-ons dashboards. Versions in `manifest.json` and `package.json` must match.
 
 ## Contributing
 Issues and PRs welcome. Runtime dependencies must be MIT/BSD/Apache-2.0; PRs adding DRM circumvention or lifting the YouTube block will be closed.
