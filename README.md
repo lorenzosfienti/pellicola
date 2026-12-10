@@ -7,13 +7,17 @@ Free, unlimited MV3 video downloader for Chrome/Edge. Detects downloadable video
 - **No YouTube** (`youtube.com`, `googlevideo.com`, `youtube-nocookie.com` are hard-blocked, per Chrome Web Store policy).
 - Only download content you have the rights to. You are responsible for how you use this tool.
 
-## Install (beta)
-The Chrome Web Store version is in review. Until then:
+## Install
+[**Pellicola on the Chrome Web Store**](https://chromewebstore.google.com/detail/ngohceifemjkaclconjgnijgffhfknea) — updates itself. Works on Chrome and Edge (Edge: allow extensions from other stores).
+
+Pin Pellicola from the puzzle icon, open a page with a video, start playback, click the icon.
+
+### Beta builds (GitHub)
+Releases can reach GitHub before the store review is done. To try one:
 1. Download `pellicola-<version>.zip` from the [latest release](https://github.com/lorenzosfienti/pellicola/releases/latest) and unzip it into a folder you'll keep (Chrome loads it from there).
 2. Open `chrome://extensions`, turn on **Developer mode** (top right), click **Load unpacked** and pick the unzipped folder.
-3. Pin Pellicola from the puzzle icon, open a page with a video, start playback, click the icon.
 
-Updates aren't automatic: unzip the new release over the same folder and press ↻ on `chrome://extensions`. Once the store version is out, remove this copy and install that one (it updates itself). Works on Chrome and Edge (`edge://extensions`).
+Updates aren't automatic: unzip the new release over the same folder and press ↻ on `chrome://extensions`. Don't keep both the store and the unpacked copy enabled: they would detect and download the same videos twice.
 
 ## Run from source
 `chrome://extensions` → Developer mode → **Load unpacked** → this repository's folder.
@@ -39,7 +43,7 @@ Updates aren't automatic: unzip the new release over the same folder and press �
 - `src/popup.*` — UI; `src/i18n.js` + `_locales/` — English (default) and Italian
 - `store/` — Chrome Web Store assets and texts ([LISTING.md](store/LISTING.md)); regenerate with `scripts/render-assets.mjs` and `scripts/screenshots.mjs`
 
-## Known limits (v0.9.2)
+## Known limits (v0.9.3)
 HLS TS needs H.264 + AAC (HEVC, AC-3, MP3 in TS are refused with a clear message). Codec or resolution changes mid-stream are refused. DASH: MP4 only (no WebM), no remote (xlink) periods. No live, no DRM (by design), YouTube blocked (store policy). Segments stream to disk (OPFS): RAM stays bounded regardless of length.
 
 ## Third-party code

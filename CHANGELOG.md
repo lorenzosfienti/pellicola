@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-10
+### Changed
+- README: Pellicola is on the Chrome Web Store (0.9.1 approved); the store is now the main install path, and the GitHub zip is for beta builds that the store hasn't approved yet.
+
 ## [0.9.2] - 2026-12-08
 ### Fixed
 - A failed final save was shown as a saved MP4. The job was marked "Done" as soon as the OPFS file was handed to `chrome.downloads`, before Chrome wrote it to disk: a rejected, cancelled or failed save (e.g. disk full) still read "Done ✓". Jobs now go through a "Saving file…" state and become done only when the download completes; an interrupted save is an error with Chrome's reason, and the OPFS file is still released.
